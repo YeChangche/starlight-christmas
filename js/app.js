@@ -100,7 +100,9 @@
       gyroTargetY: 0,
       gyroActive: false,
       gyroBaseBeta: null,
-      gyroBaseGamma: null
+      gyroBaseGamma: null,
+      tiltPermissionRequested: false,
+      tiltPermission: 'unknown'
     },
     viewport: { width: 0, height: 0, source: 'window' },
     params: { to: '', from: '', msg: '' },
@@ -1620,6 +1622,73 @@
     });
   }
 
+  function handleTiltPermissionResult(result) {
+    if (result === 'granted') {
+      state.motion.tiltPermission = 'granted';
+      bindTilt();
+      resetTiltBaseline();
+      showToast('体感 3D 已开启 · 倾斜手机试试', 2600);
+      return;
+    }
+
+    state.motion.tiltPermission = 'denied';
+    showToast('未开启方向权限 · 仍可用手指拖动控制 3D', 3200);
+  }
+
+  function requestTiltPermission() {
+    if (reduceMotion) return;
+    const api = window.DeviceOrientationEvent;
+    if (!api || typeof api.requestPermission !== 'function') return;
+    if (state.motion.tiltPermissionRequested) return;
+
+    state.motion.tiltPermissionRequested = true;
+    state.motion.tiltPermission = 'checking';
+
+    let request;
+    try {
+      request = api.requestPermission();
+    } catch (error) {
+      handleTiltPermissionResult('denied');
+      return;
+    }
+
+    if (!request || typeof request.then !== 'function') {
+      handleTiltPermissionResult(request);
+      return;
+    }
+
+    request.then(handleTiltPermissionResult).catch(() => {
+      handleTiltPermissionResult('denied');
+    });
+  }
+
+  function bindTiltPermission() {
+    const api = window.DeviceOrientationEvent;
+    if (!api || typeof api.requestPermission !== 'function') return;
+
+    // iOS 13+ only delivers orientation data after a permission request made
+    // directly from a click/tap handler. The first tap on the stage (usually
+    // the tree) does that; buttons and the modal are excluded so ordinary UI
+    // interactions never trigger a system prompt.
+    window.addEventListener(
+      'click',
+      (event) => {
+        if (!event.isTrusted) return;
+        if (state.motion.tiltPermissionRequested) return;
+        const target = event.target;
+        if (
+          target &&
+          typeof target.closest === 'function' &&
+          target.closest('button, a, input, textarea, select, label, .modal, .modal-backdrop')
+        ) {
+          return;
+        }
+        requestTiltPermission();
+      },
+      { capture: true, passive: true }
+    );
+  }
+
   function handleStagePointerDown(event) {
     if (state.modalOpen) return;
     if (event.type === 'mousedown' && event.button !== 0) return;
@@ -2335,6 +2404,8 @@
           gyroActive: state.motion.gyroActive,
           gyroX: state.motion.gyroX,
           gyroY: state.motion.gyroY,
+          tiltPermission: state.motion.tiltPermission,
+          tiltPermissionRequested: state.motion.tiltPermissionRequested,
           pointerX: state.pointer.x,
           pointerY: state.pointer.y,
           touching: state.pointer.touching
@@ -2385,6 +2456,7 @@
       bindMotionPreference();
       bindCanvasPointer();
       bindTilt();
+      bindTiltPermission();
 
       state.t0 = performance.now() / 1000 - (reduceMotion ? 10 : 0);
       exposeDebugState();

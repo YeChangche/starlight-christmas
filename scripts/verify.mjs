@@ -83,12 +83,15 @@ function attachDiagnostics(page, label) {
   });
 }
 
-async function openPage(contextOptions, label, url = BASE_URL) {
+async function openPage(contextOptions, label, url = BASE_URL, initScript = null) {
   const context = await browser.newContext(contextOptions);
   try {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE_ORIGIN });
   } catch (error) {
     // Clipboard permissions are a test convenience; the UI handles failure.
+  }
+  if (typeof initScript === 'function') {
+    await context.addInitScript(initScript);
   }
   const page = await context.newPage();
   attachDiagnostics(page, label);
@@ -745,7 +748,25 @@ console.log('\n▶ Mobile viewport stability + 3D sway');
       userAgent: WECHAT_IOS_UA,
       locale: 'zh-CN'
     },
-    'viewport-sway'
+    'viewport-sway',
+    BASE_URL,
+    () => {
+      // Simulate the iOS-only permission handshake without a native prompt.
+      window.__tiltPermissionCalls = 0;
+      const api = window.DeviceOrientationEvent;
+      if (!api) return;
+      try {
+        Object.defineProperty(api, 'requestPermission', {
+          configurable: true,
+          value: () => {
+            window.__tiltPermissionCalls += 1;
+            return Promise.resolve('granted');
+          }
+        });
+      } catch (error) {
+        window.__tiltPermissionMockError = String(error);
+      }
+    }
   );
   const initial = await readMetrics(page);
   validate('mobile-viewport-initial', initial);
@@ -832,6 +853,26 @@ console.log('\n▶ Mobile viewport stability + 3D sway');
   assert(
     tapped.motion && tapped.motion.pointerX > 0.5,
     'viewport: touch did not update the parallax target'
+  );
+  const tiltPermission = await page.evaluate(() => ({
+    calls: window.__tiltPermissionCalls,
+    error: window.__tiltPermissionMockError || null,
+    motion: window.__starlight ? window.__starlight.motion : null,
+    toast: document.querySelector('#toast').textContent,
+    toastVisible: document.querySelector('#toast').classList.contains('is-visible')
+  }));
+  assert(tiltPermission.error === null, `viewport: tilt permission mock failed (${tiltPermission.error})`);
+  assert(
+    tiltPermission.calls === 1,
+    `viewport: the first stage tap should request tilt permission exactly once (${JSON.stringify(tiltPermission)})`
+  );
+  assert(
+    tiltPermission.motion && tiltPermission.motion.tiltPermission === 'granted',
+    'viewport: granted tilt permission was not recorded'
+  );
+  assert(
+    tiltPermission.toastVisible && tiltPermission.toast.includes('体感 3D'),
+    'viewport: granted tilt permission should explain the gesture'
   );
   await page.waitForTimeout(1100);
   const recentered = await readMetrics(page);
