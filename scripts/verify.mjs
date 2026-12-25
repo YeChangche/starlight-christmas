@@ -63,9 +63,13 @@ function attachDiagnostics(page, label) {
     problems.push(`[${label}] pageerror: ${error.message}`);
   });
   page.on('requestfailed', (request) => {
+    // Ignore browser-security-software injections (for example Kaspersky's
+    // long-polling probe); only this site's own resources are our concern.
+    if (!request.url().startsWith(BASE_ORIGIN)) return;
     problems.push(`[${label}] requestfailed: ${request.url()} ${request.failure()?.errorText || ''}`);
   });
   page.on('response', (response) => {
+    if (!response.url().startsWith(BASE_ORIGIN)) return;
     if (response.status() >= 400) {
       problems.push(`[${label}] HTTP ${response.status()}: ${response.url()}`);
     }

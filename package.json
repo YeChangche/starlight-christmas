@@ -20,6 +20,14 @@
   ],
   "author": "",
   "license": "MIT",
+  "homepage": "https://yechangche.github.io/starlight-christmas/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/YeChangche/starlight-christmas.git"
+  },
+  "bugs": {
+    "url": "https://github.com/YeChangche/starlight-christmas/issues"
+  },
   "type": "module",
   "devDependencies": {
     "playwright-core": "^1.66.1"
