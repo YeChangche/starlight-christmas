@@ -22,6 +22,7 @@
     dock: document.getElementById('dock'),
     customizeButton: document.getElementById('customizeButton'),
     shareButton: document.getElementById('shareButton'),
+    tiltToggle: document.getElementById('tiltToggle'),
     musicToggle: document.getElementById('musicToggle'),
     bgMusic: document.getElementById('bgMusic'),
     customizeModal: document.getElementById('customizeModal'),
@@ -1601,6 +1602,7 @@
       state.motion.gyroActive = true;
       state.motion.gyroBaseBeta = beta;
       state.motion.gyroBaseGamma = gamma;
+      updateTiltControl();
     }
 
     state.motion.gyroTargetX = clamp(
@@ -1620,6 +1622,40 @@
     window.addEventListener('deviceorientation', handleOrientation, {
       passive: true
     });
+    window.addEventListener('deviceorientationabsolute', handleOrientation, {
+      passive: true
+    });
+  }
+
+  function updateTiltControl() {
+    const button = dom.tiltToggle;
+    if (!button) return;
+
+    const api = window.DeviceOrientationEvent;
+    const coarse =
+      !!(coarsePointerQuery && coarsePointerQuery.matches) ||
+      (navigator.maxTouchPoints || 0) > 0;
+    const permission = state.motion.tiltPermission;
+    const canPrompt = !!(api && typeof api.requestPermission === 'function');
+    const show =
+      !reduceMotion &&
+      coarse &&
+      !!api &&
+      permission !== 'granted' &&
+      (canPrompt || !state.motion.gyroActive);
+    const label = canPrompt
+      ? permission === 'denied'
+        ? '重新开启陀螺仪体感 3D'
+        : '开启陀螺仪体感 3D'
+      : '当前浏览器未开放陀螺仪，查看提示';
+
+    button.hidden = !show;
+    button.setAttribute(
+      'aria-pressed',
+      permission === 'granted' || state.motion.gyroActive ? 'true' : 'false'
+    );
+    button.title = label;
+    button.setAttribute('aria-label', label);
   }
 
   function handleTiltPermissionResult(result) {
@@ -1627,28 +1663,64 @@
       state.motion.tiltPermission = 'granted';
       bindTilt();
       resetTiltBaseline();
+      updateTiltControl();
       showToast('体感 3D 已开启 · 倾斜手机试试', 2600);
       return;
     }
 
-    state.motion.tiltPermission = 'denied';
-    showToast('未开启方向权限 · 仍可用手指拖动控制 3D', 3200);
+    if (result === 'denied') {
+      state.motion.tiltPermission = 'denied';
+      state.motion.tiltPermissionRequested = true;
+      updateTiltControl();
+      showToast('未开启方向权限 · 可用手指拖动 3D，或到系统设置允许后刷新', 3800);
+      return;
+    }
+
+    handleTiltPermissionFailure(false);
   }
 
-  function requestTiltPermission() {
+  function handleTiltPermissionFailure(announce) {
+    state.motion.tiltPermission = 'unavailable';
+    state.motion.tiltPermissionRequested = false;
+    updateTiltControl();
+    if (announce) {
+      showToast('陀螺仪权限未完成 · 再点一次 3D 试试', 2600);
+    }
+  }
+
+  function requestTiltPermission(announceFailure = false) {
     if (reduceMotion) return;
     const api = window.DeviceOrientationEvent;
-    if (!api || typeof api.requestPermission !== 'function') return;
+    if (!api || typeof api.requestPermission !== 'function') {
+      if (announceFailure) {
+        showToast(
+          api
+            ? '当前浏览器未开放陀螺仪 · 可用手指拖动体验 3D'
+            : '当前浏览器不支持陀螺仪 · 可用手指拖动体验 3D',
+          3200
+        );
+      }
+      return;
+    }
+
+    if (
+      state.motion.tiltPermission === 'granted' ||
+      state.motion.tiltPermission === 'denied' ||
+      state.motion.tiltPermission === 'checking'
+    ) {
+      return;
+    }
     if (state.motion.tiltPermissionRequested) return;
 
     state.motion.tiltPermissionRequested = true;
     state.motion.tiltPermission = 'checking';
+    updateTiltControl();
 
     let request;
     try {
       request = api.requestPermission();
     } catch (error) {
-      handleTiltPermissionResult('denied');
+      handleTiltPermissionFailure(announceFailure);
       return;
     }
 
@@ -1657,24 +1729,38 @@
       return;
     }
 
-    request.then(handleTiltPermissionResult).catch(() => {
-      handleTiltPermissionResult('denied');
-    });
+    request
+      .then(handleTiltPermissionResult)
+      .catch(() => handleTiltPermissionFailure(announceFailure));
   }
 
   function bindTiltPermission() {
     const api = window.DeviceOrientationEvent;
-    if (!api || typeof api.requestPermission !== 'function') return;
+    const button = dom.tiltToggle;
 
-    // iOS 13+ only delivers orientation data after a permission request made
-    // directly from a click/tap handler. The first tap on the stage (usually
-    // the tree) does that; buttons and the modal are excluded so ordinary UI
-    // interactions never trigger a system prompt.
+    if (button) {
+      button.addEventListener('click', () => {
+        if (state.motion.tiltPermission === 'denied') {
+          state.motion.tiltPermission = 'unknown';
+          state.motion.tiltPermissionRequested = false;
+        }
+        requestTiltPermission(true);
+      });
+    }
+
+    updateTiltControl();
+    if (!api) return;
+
+    // The first pointerdown on the stage (the tree) and the first click are
+    // both attempted inside real user-gesture handlers. If a platform rejects
+    // one gesture type, the other can still request permission.
     window.addEventListener(
       'click',
       (event) => {
         if (!event.isTrusted) return;
-        if (state.motion.tiltPermissionRequested) return;
+        if (state.motion.tiltPermission === 'granted') return;
+        if (state.motion.tiltPermission === 'denied') return;
+        if (state.motion.tiltPermission === 'checking') return;
         const target = event.target;
         if (
           target &&
@@ -1683,7 +1769,7 @@
         ) {
           return;
         }
-        requestTiltPermission();
+        requestTiltPermission(false);
       },
       { capture: true, passive: true }
     );
@@ -1713,6 +1799,7 @@
       state.pointer.touching = true;
     }
 
+    requestTiltPermission(false);
     ignite(x, y);
   }
 
@@ -1802,6 +1889,7 @@
       reduceMotion = event.matches;
       resetTiltBaseline();
       if (reduceMotion) state.shootingStars = [];
+      updateTiltControl();
     };
     if (typeof reduceMotionQuery.addEventListener === 'function') {
       reduceMotionQuery.addEventListener('change', onChange);

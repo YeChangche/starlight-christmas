@@ -21,7 +21,7 @@
 
 @font-face {
   font-family: "Noto Serif SC";
-  src: url("../assets/fonts/noto-serif-sc-500-subset.woff2?v=20261226-2") format("woff2");
+  src: url("../assets/fonts/noto-serif-sc-500-subset.woff2?v=20261226-3") format("woff2");
   font-weight: 500;
   font-style: normal;
   font-display: swap;
@@ -533,6 +533,22 @@ button {
 .text-button:focus-visible {
   outline: 2px solid rgba(255, 220, 162, 0.8);
   outline-offset: 3px;
+}
+
+.pill.tilt-toggle {
+  position: relative;
+  flex: none;
+  width: var(--dock-height);
+  height: var(--dock-height);
+  padding: 0;
+  gap: 0;
+  border-color: rgba(255, 229, 186, 0.24);
+  color: #f7d9a3;
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.06em;
 }
 
 .music-toggle {
@@ -1200,7 +1216,8 @@ button {
     font-size: 0.72rem;
   }
 
-  .pill.music-toggle {
+  .pill.music-toggle,
+  .pill.tilt-toggle {
     width: 40px;
     height: 40px;
     padding: 0;

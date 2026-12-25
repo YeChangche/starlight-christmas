@@ -774,6 +774,20 @@ console.log('\n▶ Mobile viewport stability + 3D sway');
     initial.viewportInfo && initial.viewportInfo.source === 'visualViewport',
     'viewport: visualViewport is not the sizing source'
   );
+  const tiltButton = await page.evaluate(() => {
+    const button = document.querySelector('#tiltToggle');
+    return button
+      ? {
+          hidden: button.hidden,
+          display: getComputedStyle(button).display,
+          label: button.getAttribute('aria-label')
+        }
+      : null;
+  });
+  assert(
+    tiltButton && !tiltButton.hidden && tiltButton.display !== 'none',
+    'viewport: the 3D permission button should be visible before permission is granted'
+  );
 
   // Address bars and keyboards change the visible height. The app and the
   // canvas backing store must both follow it, with no vertical stretch.
@@ -858,6 +872,7 @@ console.log('\n▶ Mobile viewport stability + 3D sway');
     calls: window.__tiltPermissionCalls,
     error: window.__tiltPermissionMockError || null,
     motion: window.__starlight ? window.__starlight.motion : null,
+    buttonHidden: document.querySelector('#tiltToggle').hidden,
     toast: document.querySelector('#toast').textContent,
     toastVisible: document.querySelector('#toast').classList.contains('is-visible')
   }));
@@ -874,12 +889,43 @@ console.log('\n▶ Mobile viewport stability + 3D sway');
     tiltPermission.toastVisible && tiltPermission.toast.includes('体感 3D'),
     'viewport: granted tilt permission should explain the gesture'
   );
+  assert(
+    tiltPermission.buttonHidden,
+    'viewport: the 3D button should hide after permission is granted'
+  );
   await page.waitForTimeout(1100);
   const recentered = await readMetrics(page);
   assert(
     recentered.motion && Math.abs(recentered.motion.pointerX - 0.5) < 0.1,
     'viewport: touch parallax did not recenter after release'
   );
+
+  // A fresh load should also let the visible 3D button make the permission
+  // request directly, as a fallback when the first scene tap did not prompt.
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('html[data-scene-ready="true"]', { timeout: 15000 });
+  await page.waitForTimeout(600);
+  const buttonBefore = await page.evaluate(() => {
+    const button = document.querySelector('#tiltToggle');
+    return button && !button.hidden && getComputedStyle(button).display !== 'none';
+  });
+  assert(buttonBefore, 'viewport: the 3D button is not usable after a reload');
+  await page.click('#tiltToggle');
+  await page.waitForTimeout(450);
+  const buttonPermission = await page.evaluate(() => ({
+    calls: window.__tiltPermissionCalls,
+    motion: window.__starlight ? window.__starlight.motion : null,
+    buttonHidden: document.querySelector('#tiltToggle').hidden
+  }));
+  assert(
+    buttonPermission.calls === 1,
+    `viewport: the 3D button did not request permission (${JSON.stringify(buttonPermission)})`
+  );
+  assert(
+    buttonPermission.motion && buttonPermission.motion.tiltPermission === 'granted',
+    'viewport: the 3D button did not grant tilt permission'
+  );
+  assert(buttonPermission.buttonHidden, 'viewport: the 3D button stayed visible after granting');
 
   await context.close();
 }
