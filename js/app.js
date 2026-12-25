@@ -22,6 +22,8 @@
     dock: document.getElementById('dock'),
     customizeButton: document.getElementById('customizeButton'),
     shareButton: document.getElementById('shareButton'),
+    musicToggle: document.getElementById('musicToggle'),
+    bgMusic: document.getElementById('bgMusic'),
     customizeModal: document.getElementById('customizeModal'),
     modal: document.querySelector('.modal'),
     closeModalButton: document.getElementById('closeModalButton'),
@@ -45,6 +47,9 @@
   const DEFAULT_MESSAGE = '愿所有美好，如约而至';
   const DEFAULT_TITLE = 'Merry Christmas · 把一整棵星光送给你';
   const LIMITS = { to: 12, from: 12, msg: 24 };
+  const MUSIC_PREF_KEY = 'starlight-music-enabled';
+  const MUSIC_VOLUME = 0.62;
+  const MUSIC_FADE_MS = 1400;
   const TAU = Math.PI * 2;
 
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -81,6 +86,11 @@
     burst: [],
     shootingStars: [],
     nextShootAt: 4.6,
+    musicEnabled: true,
+    musicPlaying: false,
+    musicStarting: false,
+    musicFailed: false,
+    musicFadeTimer: 0,
     modalOpen: false,
     modalHideTimer: 0,
     toastTimer: 0,
@@ -1139,6 +1149,236 @@
   }
 
   /* ------------------------------------------------------------------------
+     Background music
+     ------------------------------------------------------------------------ */
+
+  function readMusicPreference() {
+    try {
+      const saved = window.localStorage.getItem(MUSIC_PREF_KEY);
+      if (saved === '0') return false;
+      if (saved === '1') return true;
+    } catch (error) {
+      // Storage can be unavailable in strict private-browsing modes.
+    }
+    return true;
+  }
+
+  function writeMusicPreference(enabled) {
+    try {
+      window.localStorage.setItem(MUSIC_PREF_KEY, enabled ? '1' : '0');
+    } catch (error) {
+      // The toggle still works for this page view.
+    }
+  }
+
+  function clearMusicFade() {
+    if (state.musicFadeTimer) {
+      window.clearInterval(state.musicFadeTimer);
+      state.musicFadeTimer = 0;
+    }
+  }
+
+  function fadeMusicTo(target, duration, done) {
+    const audio = dom.bgMusic;
+    if (!audio) return;
+
+    clearMusicFade();
+    const from = audio.volume;
+    const started = performance.now();
+
+    state.musicFadeTimer = window.setInterval(() => {
+      const progress = clamp((performance.now() - started) / duration, 0, 1);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      audio.volume = clamp(from + (target - from) * eased, 0, 1);
+      if (progress >= 1) {
+        clearMusicFade();
+        if (typeof done === 'function') done();
+      }
+    }, 40);
+  }
+
+  function updateMusicUi() {
+    const button = dom.musicToggle;
+    if (!button) return;
+
+    const enabled = state.musicEnabled && !state.musicFailed;
+    let label = '播放背景音乐';
+    if (state.musicFailed) label = '重试播放背景音乐';
+    else if (state.musicPlaying) label = '暂停背景音乐';
+
+    button.classList.toggle('is-enabled', enabled);
+    button.classList.toggle('is-playing', state.musicPlaying);
+    button.classList.toggle('is-unavailable', state.musicFailed);
+    button.setAttribute('aria-pressed', state.musicPlaying ? 'true' : 'false');
+    button.setAttribute('aria-label', label);
+    button.setAttribute(
+      'title',
+      `${state.musicPlaying ? '暂停背景音乐' : label} · Jingle Bells (Calm) — Kevin MacLeod`
+    );
+  }
+
+  function handleMusicError(error, withToast) {
+    state.musicStarting = false;
+    state.musicPlaying = false;
+
+    if (error && error.name === 'NotAllowedError') {
+      // Autoplay policy: keep the preference enabled and wait for a real gesture.
+      updateMusicUi();
+      return;
+    }
+
+    state.musicFailed = true;
+    updateMusicUi();
+    if (withToast) showToast('背景音乐加载失败，请稍后再试', 2600);
+  }
+
+  function startMusic(withToast) {
+    const audio = dom.bgMusic;
+    if (!audio || state.musicPlaying || state.musicStarting || state.musicFailed) return;
+
+    state.musicStarting = true;
+    clearMusicFade();
+    audio.volume = 0;
+
+    let attempt;
+    try {
+      attempt = audio.play();
+    } catch (error) {
+      handleMusicError(error, withToast);
+      return;
+    }
+
+    if (!attempt || typeof attempt.then !== 'function') {
+      state.musicStarting = false;
+      state.musicPlaying = !audio.paused;
+      updateMusicUi();
+      if (state.musicPlaying) fadeMusicTo(MUSIC_VOLUME, MUSIC_FADE_MS);
+      if (state.musicPlaying && withToast) showToast('背景音乐已开启');
+      return;
+    }
+
+    attempt
+      .then(() => {
+        state.musicStarting = false;
+        state.musicFailed = false;
+
+        if (!state.musicEnabled) {
+          try {
+            audio.pause();
+          } catch (error) {
+            // Nothing else to do; the preference is already off.
+          }
+          state.musicPlaying = false;
+          updateMusicUi();
+          return;
+        }
+
+        state.musicPlaying = true;
+        updateMusicUi();
+        fadeMusicTo(MUSIC_VOLUME, MUSIC_FADE_MS);
+        if (withToast) showToast('背景音乐已开启');
+      })
+      .catch((error) => {
+        handleMusicError(error, withToast);
+      });
+  }
+
+  function toggleMusic() {
+    const audio = dom.bgMusic;
+    if (!audio) return;
+
+    if (state.musicFailed) {
+      state.musicFailed = false;
+      state.musicEnabled = true;
+      writeMusicPreference(true);
+      updateMusicUi();
+      startMusic(true);
+      return;
+    }
+
+    if (state.musicPlaying) {
+      state.musicEnabled = false;
+      writeMusicPreference(false);
+      clearMusicFade();
+      try {
+        audio.pause();
+      } catch (error) {
+        // The button state still reflects the user's choice.
+      }
+      state.musicPlaying = false;
+      updateMusicUi();
+      showToast('背景音乐已关闭');
+      return;
+    }
+
+    state.musicEnabled = true;
+    writeMusicPreference(true);
+    updateMusicUi();
+    startMusic(true);
+  }
+
+  function initMusic() {
+    const audio = dom.bgMusic;
+    const button = dom.musicToggle;
+    if (!audio || !button) return;
+
+    state.musicEnabled = readMusicPreference();
+    updateMusicUi();
+
+    button.addEventListener('click', toggleMusic);
+
+    audio.addEventListener('error', () => {
+      clearMusicFade();
+      state.musicStarting = false;
+      state.musicPlaying = false;
+      state.musicFailed = true;
+      updateMusicUi();
+    });
+
+    const startOnGesture = (event) => {
+      if (
+        event &&
+        event.target &&
+        typeof event.target.closest === 'function' &&
+        event.target.closest('#musicToggle')
+      ) {
+        return;
+      }
+      if (
+        state.musicEnabled &&
+        !state.musicPlaying &&
+        !state.musicStarting &&
+        !state.musicFailed
+      ) {
+        startMusic(false);
+      }
+    };
+
+    window.addEventListener('pointerdown', startOnGesture, {
+      capture: true,
+      passive: true
+    });
+    window.addEventListener('keydown', startOnGesture, true);
+    document.addEventListener('WeixinJSBridgeReady', startOnGesture, false);
+
+    // Try immediately for browsers / webviews that allow it. If autoplay is
+    // blocked, NotAllowedError leaves the button ready for the first gesture.
+    if (state.musicEnabled && !document.hidden) {
+      window.setTimeout(() => {
+        if (
+          state.musicEnabled &&
+          !state.musicPlaying &&
+          !state.musicStarting &&
+          !state.musicFailed &&
+          !document.hidden
+        ) {
+          startMusic(false);
+        }
+      }, 350);
+    }
+  }
+
+  /* ------------------------------------------------------------------------
      Sparkles + shooting stars
      ------------------------------------------------------------------------ */
 
@@ -1692,6 +1932,7 @@
     applyGreeting();
     measureAndResize();
     bindInterface();
+    initMusic();
 
     window.addEventListener('resize', scheduleMeasure, { passive: true });
     window.addEventListener('orientationchange', () => {

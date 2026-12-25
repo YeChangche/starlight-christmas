@@ -2,7 +2,7 @@
   "name": "starlight-christmas",
   "version": "1.0.0",
   "private": true,
-  "description": "繁星闪耀的圣诞树 · 可以生成专属祝福链接的星光小站",
+  "description": "繁星闪耀的圣诞树 · 带背景音乐、可生成专属祝福链接的星光小站",
   "scripts": {
     "start": "node server.mjs",
     "dev": "node server.mjs",

@@ -127,7 +127,34 @@ function readMetrics(page) {
       message: rect('#message'),
       signature: rect('#signature'),
       hint: rect('.hint'),
+      musicCredit: rect('.music-credit'),
+      musicToggle: rect('#musicToggle'),
       dock: rect('.dock'),
+      music: (() => {
+        const audio = document.querySelector('#bgMusic');
+        const button = document.querySelector('#musicToggle');
+        return {
+          exists: !!audio,
+          paused: audio ? audio.paused : null,
+          currentTime: audio ? Math.round(audio.currentTime * 10) / 10 : null,
+          duration: audio ? Math.round((audio.duration || 0) * 10) / 10 : null,
+          readyState: audio ? audio.readyState : null,
+          errorCode: audio && audio.error ? audio.error.code : null,
+          src: audio ? audio.getAttribute('src') : null,
+          loop: audio ? audio.loop : null,
+          playingClass: button ? button.classList.contains('is-playing') : null,
+          enabledClass: button ? button.classList.contains('is-enabled') : null,
+          ariaPressed: button ? button.getAttribute('aria-pressed') : null,
+          ariaLabel: button ? button.getAttribute('aria-label') : null,
+          pref: (() => {
+            try {
+              return localStorage.getItem('starlight-music-enabled');
+            } catch (error) {
+              return 'unavailable';
+            }
+          })()
+        };
+      })(),
       tree: window.__starlight ? window.__starlight.layout : null,
       counts: window.__starlight ? window.__starlight.counts : null,
       scroll: {
@@ -175,7 +202,7 @@ function readMetrics(page) {
 }
 
 function validate(label, metrics) {
-  const { tree, viewport, title, greeting, dock, scroll } = metrics;
+  const { tree, viewport, title, greeting, dock, scroll, hint, musicCredit, musicToggle } = metrics;
   const checks = {
     noHorizontalOverflow:
       scroll.docWidth <= viewport.width + 1 && scroll.bodyWidth <= viewport.width + 1,
@@ -188,7 +215,15 @@ function validate(label, metrics) {
       : false,
     groundInsideViewport: tree ? tree.groundY + tree.R * 0.14 <= viewport.height + 1 : false,
     dockInsideViewport: dock.bottom <= viewport.height + 1,
-    treeHasRoom: tree ? tree.coneHeight >= 150 : false
+    dockFitsHorizontally: dock.left >= 0 && dock.right <= viewport.width + 1,
+    treeHasRoom: tree ? tree.coneHeight >= 150 : false,
+    musicCreditFitsHorizontally:
+      !!musicCredit && musicCredit.left >= 0 && musicCredit.right <= viewport.width + 1,
+    musicCreditAboveDock: !!musicCredit && !!dock && musicCredit.bottom <= dock.top + 1,
+    hintAboveMusicCredit:
+      !hint || hint.height <= 1 || (!!musicCredit && hint.bottom <= musicCredit.top - 2),
+    musicButtonIsRound:
+      !!musicToggle && Math.abs(musicToggle.width - musicToggle.height) <= 1
   };
   const failed = Object.entries(checks).filter(([, ok]) => !ok).map(([name]) => name);
   metricReports.push({ label, checks, failed });
@@ -227,6 +262,56 @@ console.log('\n▶ Desktop 1440 × 900');
   await page.waitForTimeout(450);
   const touched = await page.evaluate(() => document.querySelector('#app').classList.contains('is-touched'));
   assert(touched, 'desktop: clicking the stage did not trigger the interaction state');
+
+  // The first gesture starts the background music (or it already started if
+  // autoplay was permitted); the round dock button toggles it off and on.
+  await page.waitForTimeout(1600);
+  const musicPlaying = await readMetrics(page);
+  assert(musicPlaying.music.exists, 'desktop: audio element missing');
+  assert(
+    musicPlaying.music.playingClass && musicPlaying.music.paused === false,
+    'desktop: background music did not start after the first interaction'
+  );
+  assert(
+    musicPlaying.music.currentTime > 0.1,
+    `desktop: background music did not advance (currentTime=${musicPlaying.music.currentTime})`
+  );
+  assert(
+    musicPlaying.music.ariaLabel === '暂停背景音乐',
+    'desktop: music button aria-label should offer pause while playing'
+  );
+  assert(
+    musicPlaying.music.ariaPressed === 'true',
+    'desktop: music aria-pressed should be true while playing'
+  );
+  assert(
+    musicPlaying.music.src && musicPlaying.music.src.endsWith('assets/audio/jingle-bells-calm.mp3'),
+    'desktop: audio source is not the expected MP3'
+  );
+  assert(musicPlaying.music.loop === true, 'desktop: background music should loop');
+
+  await page.click('#musicToggle');
+  await page.waitForTimeout(500);
+  const musicOff = await readMetrics(page);
+  assert(
+    musicOff.music.paused === true && musicOff.music.playingClass === false,
+    'desktop: music toggle did not pause the music'
+  );
+  assert(musicOff.music.ariaPressed === 'false', 'desktop: music aria-pressed should be false when off');
+  assert(musicOff.music.pref === '0', 'desktop: music preference was not saved as off');
+
+  await page.click('#musicToggle');
+  await page.waitForTimeout(1500);
+  const musicOnAgain = await readMetrics(page);
+  assert(
+    musicOnAgain.music.paused === false && musicOnAgain.music.playingClass === true,
+    'desktop: music toggle did not resume the music'
+  );
+  assert(musicOnAgain.music.pref === '1', 'desktop: music preference was not saved as on');
+  assert(
+    musicOnAgain.music.currentTime !== null && musicOnAgain.music.currentTime > 0,
+    'desktop: music did not resume from the pause position'
+  );
 
   // Customise -> success -> copy -> back -> Escape.
   await page.click('#customizeButton');
@@ -363,6 +448,21 @@ console.log('\n▶ Mobile 390 × 844 (WeChat iPhone UA, DPR 2)');
   await page.waitForTimeout(300);
   const touched = await page.evaluate(() => document.querySelector('#app').classList.contains('is-touched'));
   assert(touched, 'mobile: tapping the tree did not trigger the interaction state');
+
+  await page.waitForTimeout(1600);
+  const mobileMusic = await readMetrics(page);
+  assert(
+    mobileMusic.music.playingClass && mobileMusic.music.paused === false,
+    'mobile: background music did not start after the first tap'
+  );
+  assert(
+    mobileMusic.music.currentTime > 0.1,
+    `mobile: background music did not advance (currentTime=${mobileMusic.music.currentTime})`
+  );
+  assert(
+    mobileMusic.music.pref === null || mobileMusic.music.pref === '1',
+    'mobile: music preference has an unexpected value'
+  );
 
   // Customise modal.
   await page.click('#customizeButton');
@@ -509,7 +609,64 @@ console.log('\n▶ Laptop 1366 × 768');
 }
 
 // ---------------------------------------------------------------------------
-// 6. Reduced motion
+// 6. Narrow phone 320 × 568 + persisted mute preference
+// ---------------------------------------------------------------------------
+console.log('\n▶ Narrow phone 320 × 568 + persisted music preference');
+{
+  const { context, page } = await openPage(
+    {
+      viewport: { width: 320, height: 568 },
+      deviceScaleFactor: 2,
+      isMobile: true,
+      hasTouch: true,
+      userAgent: WECHAT_IOS_UA,
+      locale: 'zh-CN'
+    },
+    'mobile-320'
+  );
+  const metrics = await readMetrics(page);
+  validate('mobile-320x568', metrics);
+  await snap(page, 'preview-mobile-320.png');
+
+  await page.touchscreen.tap(160, 280);
+  await page.waitForTimeout(1500);
+  const playing = await readMetrics(page);
+  assert(
+    playing.music.playingClass || playing.music.paused === false,
+    'mobile-320: first tap did not start the music'
+  );
+
+  await page.click('#musicToggle');
+  await page.waitForTimeout(500);
+  const off = await readMetrics(page);
+  assert(off.music.paused === true && off.music.pref === '0', 'mobile-320: mute did not persist');
+
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('html[data-scene-ready="true"]', { timeout: 15000 });
+  await page.waitForTimeout(900);
+  await page.touchscreen.tap(160, 280);
+  await page.waitForTimeout(1200);
+  const stillOff = await readMetrics(page);
+  assert(
+    stillOff.music.paused === true && stillOff.music.playingClass === false,
+    'mobile-320: saved mute preference was ignored after reload'
+  );
+  assert(stillOff.music.pref === '0', 'mobile-320: muted preference changed after reload');
+
+  await page.click('#musicToggle');
+  await page.waitForTimeout(1500);
+  const reenabled = await readMetrics(page);
+  assert(
+    reenabled.music.paused === false && reenabled.music.playingClass === true,
+    'mobile-320: music did not start when tapping the music button'
+  );
+  assert(reenabled.music.pref === '1', 'mobile-320: re-enabled preference was not saved');
+
+  await context.close();
+}
+
+// ---------------------------------------------------------------------------
+// 7. Reduced motion
 // ---------------------------------------------------------------------------
 console.log('\n▶ Reduced motion');
 {
@@ -535,12 +692,14 @@ console.log('\n▶ Reduced motion');
 }
 
 // ---------------------------------------------------------------------------
-// 7. Asset checks
+// 8. Asset checks
 // ---------------------------------------------------------------------------
 for (const asset of [
   'assets/fonts/cormorant-garamond-latin-500-normal.woff2',
   'assets/fonts/cormorant-garamond-latin-500-italic.woff2',
   'assets/fonts/noto-serif-sc-500-subset.woff2',
+  'assets/audio/jingle-bells-calm.mp3',
+  'assets/audio/MUSIC-LICENSE.txt',
   'assets/favicon.svg',
   'assets/share-cover.png',
   'assets/apple-touch-icon.png'

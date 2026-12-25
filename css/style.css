@@ -21,7 +21,7 @@
 
 @font-face {
   font-family: "Noto Serif SC";
-  src: url("../assets/fonts/noto-serif-sc-500-subset.woff2") format("woff2");
+  src: url("../assets/fonts/noto-serif-sc-500-subset.woff2?v=20261225-2") format("woff2");
   font-weight: 500;
   font-style: normal;
   font-display: swap;
@@ -348,7 +348,7 @@ button {
 .hint {
   position: absolute;
   bottom: calc(
-    var(--safe-bottom) + var(--dock-bottom) + var(--dock-height) + 14px
+    var(--safe-bottom) + var(--dock-bottom) + var(--dock-height) + 22px
   );
   left: 50%;
   z-index: 5;
@@ -396,6 +396,53 @@ button {
 .app.is-touched .hint {
   opacity: 0;
   transform: translateX(-50%) translateY(4px);
+}
+
+.music-credit {
+  position: absolute;
+  bottom: calc(
+    var(--safe-bottom) + var(--dock-bottom) + var(--dock-height) + 4px
+  );
+  left: 50%;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45em;
+  max-width: calc(100vw - 20px);
+  margin: 0;
+  padding: 0 6px;
+  font-family: var(--font-sans);
+  font-size: clamp(0.55rem, 0.7vw, 0.64rem);
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  color: rgba(255, 244, 225, 0.4);
+  text-align: center;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.8);
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.music-credit a {
+  color: inherit;
+  text-decoration: none;
+  pointer-events: auto;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 0.2s ease;
+}
+
+.music-credit a:focus-visible {
+  outline: 2px solid rgba(255, 220, 162, 0.8);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+@media (hover: hover) {
+  .music-credit a:hover {
+    color: rgba(255, 236, 201, 0.66);
+  }
 }
 
 .dock {
@@ -481,6 +528,98 @@ button {
 .text-button:focus-visible {
   outline: 2px solid rgba(255, 220, 162, 0.8);
   outline-offset: 3px;
+}
+
+.music-toggle {
+  position: relative;
+  flex: none;
+  width: var(--dock-height);
+  height: var(--dock-height);
+  padding: 0;
+  gap: 0;
+  border-color: rgba(255, 229, 186, 0.2);
+}
+
+.music-toggle .music-icon {
+  width: 17px;
+  height: 17px;
+}
+
+.music-toggle .music-icon--on {
+  display: block;
+}
+
+.music-toggle .music-icon--off {
+  display: none;
+  color: rgba(247, 217, 163, 0.72);
+}
+
+.music-toggle:not(.is-enabled) .music-icon--on {
+  display: none;
+}
+
+.music-toggle:not(.is-enabled) .music-icon--off {
+  display: block;
+}
+
+.music-toggle .music-wave {
+  opacity: 0.35;
+}
+
+.music-toggle.is-playing {
+  border-color: rgba(255, 216, 150, 0.42);
+  color: #ffe7bd;
+  box-shadow:
+    0 0 0 1px rgba(255, 205, 130, 0.05),
+    0 0 26px rgba(255, 187, 92, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09);
+}
+
+.music-toggle.is-playing .music-wave {
+  opacity: 1;
+  animation: music-wave 1.7s ease-in-out infinite;
+}
+
+.music-toggle.is-playing .music-wave--2 {
+  animation-delay: 0.32s;
+}
+
+/* A quiet invitation to tap for sound before the first user gesture. */
+.music-toggle.is-enabled:not(.is-playing)::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border: 1px solid rgba(255, 210, 140, 0.42);
+  border-radius: 50%;
+  pointer-events: none;
+  animation: music-ring 2.6s ease-out infinite;
+}
+
+.music-toggle.is-unavailable {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@keyframes music-wave {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes music-ring {
+  0% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(1.36);
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -1056,6 +1195,17 @@ button {
     font-size: 0.72rem;
   }
 
+  .pill.music-toggle {
+    width: 40px;
+    height: 40px;
+    padding: 0;
+  }
+
+  .music-credit {
+    font-size: 0.5rem;
+    letter-spacing: 0.02em;
+  }
+
   .toast {
     bottom: calc(var(--safe-bottom) + 84px);
   }
@@ -1086,6 +1236,12 @@ button {
 
   .hint {
     letter-spacing: 0.12em;
+  }
+
+  .music-credit {
+    gap: 0.3em;
+    font-size: 0.5rem;
+    letter-spacing: 0.01em;
   }
 
   .modal {
@@ -1149,7 +1305,9 @@ button {
     animation-delay: 0ms !important;
   }
 
-  .hint__star {
+  .hint__star,
+  .music-toggle::after,
+  .music-wave {
     animation: none !important;
   }
 

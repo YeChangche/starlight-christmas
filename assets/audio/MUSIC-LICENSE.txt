@@ -1,0 +1,24 @@
+Background music
+================
+
+Title:      Jingle Bells (Calm)
+Composer / performer / arranger: Kevin MacLeod (incompetech.com)
+Source:     https://incompetech.com/music/royalty-free/mp3-royaltyfree/Jingle%20Bells%20Calm.mp3
+Track page: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100188
+License:    Creative Commons Attribution 3.0 Unported (CC BY 3.0)
+License URL: https://creativecommons.org/licenses/by/3.0/
+
+Attribution used on the site:
+"Jingle Bells (Calm) — Kevin MacLeod · CC BY 3.0"
+
+Changes made for this website:
+- Trimmed leading and trailing silence
+- Raised gain by 11 dB
+- Added short fade-in and fade-out for seamless looping
+- Re-encoded as a 128 kbps stereo MP3 (2:16)
+- File: assets/audio/jingle-bells-calm.mp3
+
+The underlying song "Jingle Bells" (James Lord Pierpont, 1857) is in the
+public domain. The recording/arrangement by Kevin MacLeod is licensed under
+CC BY 3.0, which requires attribution. Keep the credit line on the page
+(or equivalent visible attribution) if you continue to use this recording.

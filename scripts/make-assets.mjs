@@ -54,7 +54,7 @@ const browser = await chromium.launch({
   // lets the boot layout fall back to the full height below the greeting.
   await page.addStyleTag({
     content: `
-      .eyebrow, .hint, .dock { display: none !important; }
+      .eyebrow, .hint, .music-credit, .dock { display: none !important; }
       .greeting { top: 82px !important; width: 1128px !important; }
       .title { margin-top: 0 !important; font-size: 152px !important; }
       .message { margin-top: 18px !important; font-size: 23px !important; line-height: 1.85 !important; }
