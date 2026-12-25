@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="color-scheme" content="dark">
+  <meta name="format-detection" content="telephone=no">
+  <title>Merry Christmas · 把一整棵星光送给你</title>
+  <meta name="description" content="愿所有美好，如约而至。点开这棵繁星闪耀的圣诞树，收下专属于你的星光祝福。">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://yechangche.github.io/starlight-christmas/">
+  <meta property="og:site_name" content="Starlight Christmas">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:title" content="Merry Christmas · 把一整棵星光送给你">
+  <meta property="og:description" content="愿所有美好，如约而至。点开这棵繁星闪耀的圣诞树，收下专属于你的星光祝福。">
+  <meta property="og:image" content="https://yechangche.github.io/starlight-christmas/assets/share-cover.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="1200">
+  <meta property="og:image:alt" content="Merry Christmas · 繁星闪耀的粒子圣诞树">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="Merry Christmas · 把一整棵星光送给你">
+  <meta name="twitter:description" content="愿所有美好，如约而至。点开这棵繁星闪耀的圣诞树，收下专属于你的星光祝福。">
+  <meta name="twitter:image" content="https://yechangche.github.io/starlight-christmas/assets/share-cover.png">
+  <link rel="canonical" href="https://yechangche.github.io/starlight-christmas/">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="preload" href="assets/fonts/cormorant-garamond-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/cormorant-garamond-latin-500-italic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <main class="app" id="app">
+    <canvas id="scene" aria-hidden="true"></canvas>
+    <div class="vignette" aria-hidden="true"></div>
+
+    <!-- 微信分享缩略图：不参与页面视觉，但会被抓取为链接卡片配图 -->
+    <img class="share-thumb" src="assets/share-cover.png" width="300" height="300" alt="" aria-hidden="true">
+
+    <header class="greeting" id="greeting">
+      <p class="eyebrow">
+        <span class="eyebrow__line" aria-hidden="true"></span>
+        <span class="eyebrow__text">CHRISTMAS <i>·</i> 2026</span>
+        <span class="eyebrow__line" aria-hidden="true"></span>
+      </p>
+      <h1 class="title">Merry <em>Christmas</em></h1>
+      <p class="recipient" id="recipient" hidden></p>
+      <p class="message" id="message">愿所有美好，如约而至</p>
+      <p class="signature" id="signature" hidden></p>
+    </header>
+
+    <p class="hint" id="hint" aria-hidden="true">
+      <span class="hint__star">✦</span>
+      <span>轻点树身 · 点亮星光</span>
+    </p>
+
+    <nav class="dock" id="dock" aria-label="祝福互动">
+      <button class="pill" id="customizeButton" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2L12 2Z" fill="currentColor"/>
+        </svg>
+        <span>定制祝福</span>
+      </button>
+      <button class="pill" id="shareButton" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 15.5V3.5m0 0L7.7 7.8M12 3.5l4.3 4.3M5 12.5v6.2A1.8 1.8 0 0 0 6.8 20.5h10.4a1.8 1.8 0 0 0 1.8-1.8v-6.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>分享</span>
+      </button>
+    </nav>
+
+    <div class="modal-backdrop" id="customizeModal" hidden>
+      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" tabindex="-1">
+        <div class="modal__glow" aria-hidden="true"></div>
+        <button class="modal__close" id="closeModalButton" type="button" aria-label="关闭">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+          </svg>
+        </button>
+
+        <div class="modal__view" id="formView">
+          <p class="modal__kicker">A LITTLE GIFT OF LIGHT</p>
+          <h2 class="modal__title" id="modalTitle">定制你的星光祝福</h2>
+          <p class="modal__desc">把想说的话写进这棵圣诞树，生成一条只属于你们的链接。</p>
+
+          <form id="customizeForm" novalidate>
+            <div class="field">
+              <label for="toInput">收件人</label>
+              <input id="toInput" name="to" type="text" maxlength="12" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="TA 的名字（选填）" enterkeyhint="next">
+            </div>
+            <div class="field">
+              <label for="fromInput">署名</label>
+              <input id="fromInput" name="from" type="text" maxlength="12" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="你的名字（选填）" enterkeyhint="next">
+            </div>
+            <div class="field">
+              <div class="field__label-row">
+                <label for="msgInput">祝福语</label>
+                <span class="field__count" id="msgCount">0 / 24</span>
+              </div>
+              <input id="msgInput" name="msg" type="text" maxlength="24" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="愿所有美好，如约而至" enterkeyhint="done">
+            </div>
+            <button class="btn-primary" type="submit">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2L12 2Z" fill="currentColor"/>
+              </svg>
+              <span>生成并复制祝福链接</span>
+            </button>
+            <p class="form-note">所有内容只保存在链接里，不会上传或收集。</p>
+          </form>
+        </div>
+
+        <div class="modal__view modal__view--success" id="successView" hidden>
+          <div class="success-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2L12 2Z" fill="currentColor"/>
+            </svg>
+          </div>
+          <p class="modal__kicker">READY TO SEND</p>
+          <h2 class="modal__title" id="successTitle">专属链接已生成</h2>
+          <p class="modal__desc">复制下面的专属链接，去微信粘贴发送给 TA。</p>
+
+          <div class="link-box">
+            <input id="generatedLink" type="text" readonly aria-label="专属祝福链接">
+          </div>
+          <button class="btn-primary" id="copyLinkButton" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9.2 14.8l5.6-5.6M8.3 10.6l-2 2a3.3 3.3 0 0 0 4.7 4.7l2-2M15.7 13.4l2-2a3.3 3.3 0 0 0-4.7-4.7l-2 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+            </svg>
+            <span>复制链接</span>
+          </button>
+          <button class="text-button" id="backButton" type="button">返回修改</button>
+          <p class="form-note">在微信里也可以点右上角 <b>···</b>，直接把页面分享给朋友。</p>
+        </div>
+      </section>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <noscript>
+      <div class="noscript">请开启 JavaScript，点亮这棵属于你的圣诞树。</div>
+    </noscript>
+  </main>
+
+  <script src="js/app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,504 @@
+#!/usr/bin/env node
+/**
+ * 真实浏览器验收 + 生成 README 预览图
+ *
+ * 用法：
+ *   npm start                    # 另开一个终端保持本地服务运行
+ *   npm run screenshots          # 本脚本
+ *
+ * 可选环境变量：
+ *   BASE_URL=http://127.0.0.1:4173
+ *   CHROME_PATH=C:\Program Files\Google\Chrome\Application\chrome.exe
+ */
+import { chromium } from 'playwright-core';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const OUT = path.join(ROOT, 'docs');
+const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:4173';
+const BASE_ORIGIN = new URL(BASE_URL).origin;
+
+const WECHAT_IOS_UA =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.50(0x1800322f) NetType/WIFI Language/zh_CN';
+
+const CHROME_CANDIDATES = [
+  process.env.CHROME_PATH,
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+  '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser'
+].filter(Boolean);
+
+const chromePath = CHROME_CANDIDATES.find((candidate) => fs.existsSync(candidate));
+
+if (!chromePath) {
+  console.error('未找到 Chrome / Edge。请设置 CHROME_PATH 后再运行。');
+  process.exit(1);
+}
+
+fs.mkdirSync(OUT, { recursive: true });
+
+const problems = [];
+const metricReports = [];
+
+const browser = await chromium.launch({
+  executablePath: chromePath,
+  headless: true,
+  args: ['--hide-scrollbars', '--force-color-profile=srgb']
+});
+
+function attachDiagnostics(page, label) {
+  page.on('console', (message) => {
+    if (message.type() === 'error') problems.push(`[${label}] console.error: ${message.text()}`);
+  });
+  page.on('pageerror', (error) => {
+    problems.push(`[${label}] pageerror: ${error.message}`);
+  });
+  page.on('requestfailed', (request) => {
+    problems.push(`[${label}] requestfailed: ${request.url()} ${request.failure()?.errorText || ''}`);
+  });
+  page.on('response', (response) => {
+    if (response.status() >= 400) {
+      problems.push(`[${label}] HTTP ${response.status()}: ${response.url()}`);
+    }
+  });
+}
+
+async function openPage(contextOptions, label, url = BASE_URL) {
+  const context = await browser.newContext(contextOptions);
+  try {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE_ORIGIN });
+  } catch (error) {
+    // Clipboard permissions are a test convenience; the UI handles failure.
+  }
+  const page = await context.newPage();
+  attachDiagnostics(page, label);
+  await page.goto(url, { waitUntil: 'load' });
+  await page.waitForSelector('html[data-scene-ready="true"]', { timeout: 15000 });
+  await page.evaluate(() => (document.fonts ? document.fonts.ready : Promise.resolve())).catch(() => {});
+  await page.waitForTimeout(2700);
+  return { context, page };
+}
+
+async function snap(page, fileName) {
+  await page.screenshot({ path: path.join(OUT, fileName), type: 'png' });
+  console.log(`  🖼  ${fileName}`);
+}
+
+function readMetrics(page) {
+  return page.evaluate(() => {
+    const rect = (selector) => {
+      const element = document.querySelector(selector);
+      if (!element) return null;
+      const box = element.getBoundingClientRect();
+      return {
+        top: Math.round(box.top * 10) / 10,
+        bottom: Math.round(box.bottom * 10) / 10,
+        left: Math.round(box.left * 10) / 10,
+        right: Math.round(box.right * 10) / 10,
+        width: Math.round(box.width * 10) / 10,
+        height: Math.round(box.height * 10) / 10
+      };
+    };
+    const title = document.querySelector('.title');
+    return {
+      viewport: { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio },
+      fonts: document.fonts ? document.fonts.status : 'unknown',
+      title: {
+        rect: rect('.title'),
+        scrollWidth: title.scrollWidth,
+        clientWidth: title.clientWidth,
+        text: title.innerText
+      },
+      greeting: rect('.greeting'),
+      recipient: rect('#recipient'),
+      message: rect('#message'),
+      signature: rect('#signature'),
+      hint: rect('.hint'),
+      dock: rect('.dock'),
+      tree: window.__starlight ? window.__starlight.layout : null,
+      counts: window.__starlight ? window.__starlight.counts : null,
+      scroll: {
+        docWidth: document.documentElement.scrollWidth,
+        bodyWidth: document.body.scrollWidth,
+        docHeight: document.documentElement.scrollHeight,
+        bodyHeight: document.body.scrollHeight
+      },
+      modal: {
+        hidden: document.querySelector('#customizeModal').hidden,
+        open: document.querySelector('#customizeModal').classList.contains('is-open'),
+        formHidden: document.querySelector('#formView').hidden,
+        successHidden: document.querySelector('#successView').hidden,
+        labelledBy: document.querySelector('.modal').getAttribute('aria-labelledby')
+      },
+      text: {
+        title: document.title,
+        recipient: document.querySelector('#recipient').innerText,
+        message: document.querySelector('#message').textContent,
+        signature: document.querySelector('#signature').textContent,
+        toast: document.querySelector('#toast').textContent,
+        toastVisible: document.querySelector('#toast').classList.contains('is-visible'),
+        generatedLink: document.querySelector('#generatedLink').value
+      },
+      url: window.location.href
+    };
+  });
+}
+
+function validate(label, metrics) {
+  const { tree, viewport, title, greeting, dock, scroll } = metrics;
+  const checks = {
+    noHorizontalOverflow:
+      scroll.docWidth <= viewport.width + 1 && scroll.bodyWidth <= viewport.width + 1,
+    titleFits: title.scrollWidth <= title.clientWidth + 1,
+    titleInsideViewport: title.rect.left >= -1 && title.rect.right <= viewport.width + 1,
+    greetingAboveTree: tree ? greeting.bottom <= tree.topBound + 2 : false,
+    starInsideViewport: tree ? tree.starY - tree.starR * 1.35 >= 0 : false,
+    treeFitsHorizontally: tree
+      ? tree.cx - tree.R * 1.1 >= 0 && tree.cx + tree.R * 1.1 <= viewport.width
+      : false,
+    groundInsideViewport: tree ? tree.groundY + tree.R * 0.14 <= viewport.height + 1 : false,
+    dockInsideViewport: dock.bottom <= viewport.height + 1,
+    treeHasRoom: tree ? tree.coneHeight >= 150 : false
+  };
+  const failed = Object.entries(checks).filter(([, ok]) => !ok).map(([name]) => name);
+  metricReports.push({ label, checks, failed });
+  console.log(`  checks: ${failed.length ? '❌ ' + failed.join(', ') : '✅ all pass'}`);
+  return failed;
+}
+
+function assert(condition, message) {
+  if (!condition) problems.push(message);
+}
+
+async function readClipboard(page) {
+  try {
+    return await page.evaluate(() => navigator.clipboard.readText());
+  } catch (error) {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Desktop hero
+// ---------------------------------------------------------------------------
+console.log('\n▶ Desktop 1440 × 900');
+{
+  const { context, page } = await openPage(
+    { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale: 'zh-CN' },
+    'desktop'
+  );
+  const metrics = await readMetrics(page);
+  validate('desktop-1440x900', metrics);
+  assert(metrics.title.text === 'Merry Christmas', 'desktop: title text changed');
+  await snap(page, 'preview-desktop.png');
+
+  // Tap on the tree -> hint disappears.
+  await page.mouse.click(720, 430);
+  await page.waitForTimeout(450);
+  const touched = await page.evaluate(() => document.querySelector('#app').classList.contains('is-touched'));
+  assert(touched, 'desktop: clicking the stage did not trigger the interaction state');
+
+  // Customise -> success -> copy -> back -> Escape.
+  await page.click('#customizeButton');
+  await page.waitForSelector('#customizeModal.is-open');
+  await page.waitForTimeout(450);
+  await page.fill('#toInput', '小明');
+  await page.fill('#fromInput', '阿杰');
+  await page.fill('#msgInput', '圣诞快乐，愿你的每一天都闪闪发光');
+  const counter = await page.textContent('#msgCount');
+  assert(counter && counter.startsWith('16 / 24'), `desktop: message counter showed "${counter}"`);
+  await page.click('#customizeForm button[type="submit"]');
+  await page.waitForSelector('#successView:not([hidden])');
+  await page.waitForTimeout(500);
+
+  const afterSubmit = await readMetrics(page);
+  const query = new URL(afterSubmit.url).searchParams;
+  assert(query.get('to') === '小明', 'desktop: "to" param missing after submit');
+  assert(query.get('from') === '阿杰', 'desktop: "from" param missing after submit');
+  assert(query.get('msg') === '圣诞快乐，愿你的每一天都闪闪发光', 'desktop: "msg" param missing after submit');
+  assert(afterSubmit.text.recipient.includes('小明'), 'desktop: recipient not shown');
+  assert(afterSubmit.text.signature.includes('阿杰'), 'desktop: signature not shown');
+  assert(afterSubmit.text.message === '圣诞快乐，愿你的每一天都闪闪发光', 'desktop: message not updated');
+  assert(afterSubmit.text.title === 'Merry Christmas · 送给小明', 'desktop: document.title not personalised');
+  assert(afterSubmit.modal.successHidden === false, 'desktop: success view not visible');
+  assert(afterSubmit.modal.labelledBy === 'successTitle', 'desktop: aria-labelledby not updated');
+  const focusAfterSubmit = await page.evaluate(() => document.activeElement && document.activeElement.id);
+  assert(focusAfterSubmit === 'copyLinkButton', 'desktop: focus did not move to the copy button in the success view');
+  const clipboardAfterSubmit = await readClipboard(page);
+  if (clipboardAfterSubmit) {
+    assert(
+      clipboardAfterSubmit === afterSubmit.text.generatedLink,
+      'desktop: clipboard content does not match generated link'
+    );
+  }
+  await snap(page, 'preview-desktop-modal.png');
+
+  await page.click('#copyLinkButton');
+  await page.waitForTimeout(250);
+  const toastAfterCopy = await page.evaluate(() => {
+    const toast = document.querySelector('#toast');
+    return { text: toast.textContent, visible: toast.classList.contains('is-visible') };
+  });
+  assert(toastAfterCopy.visible, 'desktop: copy toast not visible');
+  assert(toastAfterCopy.text.includes('已复制'), 'desktop: copy toast text unexpected');
+
+  await page.click('#backButton');
+  await page.waitForSelector('#formView:not([hidden])');
+  const formValues = await page.evaluate(() => ({
+    to: document.querySelector('#toInput').value,
+    from: document.querySelector('#fromInput').value,
+    msg: document.querySelector('#msgInput').value,
+    focusInside: document.querySelector('.modal').contains(document.activeElement)
+  }));
+  assert(formValues.to === '小明' && formValues.from === '阿杰', 'desktop: form values lost after Back');
+  assert(formValues.focusInside, 'desktop: focus did not stay inside the modal after Back');
+
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(500);
+  const closedState = await page.evaluate(() => ({
+    hidden: document.querySelector('#customizeModal').hidden,
+    activeId: document.activeElement && document.activeElement.id
+  }));
+  assert(closedState.hidden, 'desktop: Escape did not close the modal');
+  assert(closedState.activeId === 'customizeButton', 'desktop: focus was not restored to the trigger button');
+
+  // Share with a personalised URL should copy that URL.
+  await page.click('#shareButton');
+  await page.waitForTimeout(300);
+  const shareToast = await page.evaluate(() => document.querySelector('#toast').textContent);
+  assert(shareToast.includes('祝福链接已复制'), 'desktop: share toast text unexpected');
+  const sharedClipboard = await readClipboard(page);
+  if (sharedClipboard) {
+    assert(sharedClipboard === afterSubmit.text.generatedLink, 'desktop: share copied a different URL');
+  }
+
+  // Reload the personalised URL and confirm it restores the greeting.
+  await page.goto(afterSubmit.url, { waitUntil: 'load' });
+  await page.waitForSelector('html[data-scene-ready="true"]', { timeout: 15000 });
+  await page.waitForTimeout(800);
+  const restored = await readMetrics(page);
+  assert(restored.text.recipient.includes('小明'), 'desktop: recipient not restored after reload');
+  assert(restored.text.message === '圣诞快乐，愿你的每一天都闪闪发光', 'desktop: message not restored after reload');
+  assert(restored.text.signature.includes('阿杰'), 'desktop: signature not restored after reload');
+
+  await context.close();
+}
+
+// ---------------------------------------------------------------------------
+// 2. Mobile hero + modal screenshots
+// ---------------------------------------------------------------------------
+console.log('\n▶ Mobile 390 × 844 (WeChat iPhone UA, DPR 2)');
+{
+  const { context, page } = await openPage(
+    {
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 2,
+      isMobile: true,
+      hasTouch: true,
+      userAgent: WECHAT_IOS_UA,
+      locale: 'zh-CN'
+    },
+    'mobile'
+  );
+  const metrics = await readMetrics(page);
+  validate('mobile-390x844', metrics);
+  await snap(page, 'preview-mobile.png');
+
+  // Touch the tree and make sure the hint can fade.
+  await page.touchscreen.tap(195, 430);
+  await page.waitForTimeout(300);
+  const touched = await page.evaluate(() => document.querySelector('#app').classList.contains('is-touched'));
+  assert(touched, 'mobile: tapping the tree did not trigger the interaction state');
+
+  // Customise modal.
+  await page.click('#customizeButton');
+  await page.waitForSelector('#customizeModal.is-open');
+  await page.waitForTimeout(500);
+  const modalMetrics = await page.evaluate(() => {
+    const panel = document.querySelector('.modal').getBoundingClientRect();
+    const close = document.querySelector('#closeModalButton').getBoundingClientRect();
+    return {
+      panel: { top: panel.top, bottom: panel.bottom, left: panel.left, right: panel.right },
+      close: { top: close.top, right: close.right },
+      viewport: { width: innerWidth, height: innerHeight },
+      minInputFont: Math.min(
+        ...Array.from(document.querySelectorAll('.field input')).map((input) =>
+          parseFloat(getComputedStyle(input).fontSize)
+        )
+      )
+    };
+  });
+  assert(
+    modalMetrics.panel.left >= 0 && modalMetrics.panel.right <= modalMetrics.viewport.width + 1,
+    'mobile: modal overflows horizontally'
+  );
+  assert(modalMetrics.panel.bottom <= modalMetrics.viewport.height + 1, 'mobile: modal overflows vertically');
+  assert(modalMetrics.minInputFont >= 16, 'mobile: input font-size under 16px (iOS zoom risk)');
+  await snap(page, 'preview-mobile-modal.png');
+
+  await page.fill('#toInput', '小明');
+  await page.fill('#fromInput', '阿杰');
+  await page.fill('#msgInput', '圣诞快乐，愿你的每一天都闪闪发光');
+  await page.click('#customizeForm button[type="submit"]');
+  await page.waitForSelector('#successView:not([hidden])');
+  await page.waitForTimeout(550);
+  await snap(page, 'preview-mobile-success.png');
+
+  const after = await readMetrics(page);
+  const params = new URL(after.url).searchParams;
+  assert(params.get('to') === '小明' && params.get('from') === '阿杰', 'mobile: query params not written');
+  assert(after.text.recipient.includes('小明'), 'mobile: recipient not displayed after submit');
+  assert(after.text.message === '圣诞快乐，愿你的每一天都闪闪发光', 'mobile: message not displayed after submit');
+  const successClipboard = await readClipboard(page);
+  if (successClipboard) {
+    assert(successClipboard === after.text.generatedLink, 'mobile: clipboard content does not match generated link');
+  }
+
+  await page.click('#closeModalButton');
+  await page.waitForTimeout(500);
+  const closed = await page.evaluate(() => document.querySelector('#customizeModal').hidden);
+  assert(closed, 'mobile: close button did not hide the modal');
+
+  // Let the success toast fade before taking a clean personalised hero shot.
+  await page.waitForTimeout(2500);
+  const cleanView = await page.evaluate(() => ({
+    toastVisible: document.querySelector('#toast').classList.contains('is-visible'),
+    modalHidden: document.querySelector('#customizeModal').hidden,
+    appClasses: document.querySelector('#app').className
+  }));
+  assert(!cleanView.toastVisible, 'mobile: toast did not fade out after its timeout');
+  assert(cleanView.modalHidden, 'mobile: modal should be hidden again');
+  assert(!cleanView.appClasses.includes('modal-open'), 'mobile: modal-open class was not removed');
+  await snap(page, 'preview-mobile-personalised.png');
+
+  await context.close();
+}
+
+// ---------------------------------------------------------------------------
+// 3. Small mobile 360 × 640
+// ---------------------------------------------------------------------------
+console.log('\n▶ Small mobile 360 × 640');
+{
+  const { context, page } = await openPage(
+    {
+      viewport: { width: 360, height: 640 },
+      deviceScaleFactor: 2,
+      isMobile: true,
+      hasTouch: true,
+      userAgent: WECHAT_IOS_UA,
+      locale: 'zh-CN'
+    },
+    'mobile-small'
+  );
+  const metrics = await readMetrics(page);
+  validate('mobile-360x640', metrics);
+  await snap(page, 'preview-mobile-small.png');
+  await context.close();
+}
+
+// ---------------------------------------------------------------------------
+// 4. Landscape phone 844 × 390
+// ---------------------------------------------------------------------------
+console.log('\n▶ Landscape phone 844 × 390');
+{
+  const { context, page } = await openPage(
+    {
+      viewport: { width: 844, height: 390 },
+      deviceScaleFactor: 2,
+      isMobile: true,
+      hasTouch: true,
+      userAgent: WECHAT_IOS_UA,
+      locale: 'zh-CN'
+    },
+    'landscape'
+  );
+  const metrics = await readMetrics(page);
+  validate('landscape-844x390', metrics);
+  await snap(page, 'preview-landscape.png');
+  await context.close();
+}
+
+// ---------------------------------------------------------------------------
+// 5. Laptop 1366 × 768
+// ---------------------------------------------------------------------------
+console.log('\n▶ Laptop 1366 × 768');
+{
+  const { context, page } = await openPage(
+    { viewport: { width: 1366, height: 768 }, deviceScaleFactor: 1, locale: 'zh-CN' },
+    'laptop'
+  );
+  const metrics = await readMetrics(page);
+  validate('laptop-1366x768', metrics);
+  await snap(page, 'preview-laptop.png');
+  await context.close();
+}
+
+// ---------------------------------------------------------------------------
+// 6. Reduced motion
+// ---------------------------------------------------------------------------
+console.log('\n▶ Reduced motion');
+{
+  const { context, page } = await openPage(
+    {
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 1,
+      isMobile: true,
+      hasTouch: true,
+      locale: 'zh-CN',
+      reducedMotion: 'reduce'
+    },
+    'reduced-motion'
+  );
+  const metrics = await readMetrics(page);
+  validate('reduced-motion', metrics);
+  const titleHidden = await page.evaluate(() => {
+    const element = document.querySelector('.title');
+    return getComputedStyle(element).opacity === '0';
+  });
+  assert(!titleHidden, 'reduced-motion: title stayed invisible');
+  await context.close();
+}
+
+// ---------------------------------------------------------------------------
+// 7. Asset checks
+// ---------------------------------------------------------------------------
+for (const asset of [
+  'assets/fonts/cormorant-garamond-latin-500-normal.woff2',
+  'assets/fonts/cormorant-garamond-latin-500-italic.woff2',
+  'assets/fonts/noto-serif-sc-500-subset.woff2',
+  'assets/favicon.svg',
+  'assets/share-cover.png',
+  'assets/apple-touch-icon.png'
+]) {
+  if (!fs.existsSync(path.join(ROOT, asset))) {
+    problems.push(`missing asset: ${asset}`);
+  }
+}
+
+await browser.close();
+
+console.log('\n────────────────────────────────────────');
+for (const report of metricReports) {
+  console.log(
+    `${report.failed.length ? '❌' : '✅'} ${report.label}${
+      report.failed.length ? ' → ' + report.failed.join(', ') : ''
+    }`
+  );
+}
+
+if (problems.length) {
+  console.log('\n需要处理的问题：');
+  for (const problem of problems) console.log('  - ' + problem);
+  process.exitCode = 1;
+} else {
+  console.log('\n全部检查通过，预览图已生成到 docs/。');
+}
