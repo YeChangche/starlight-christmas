@@ -6,7 +6,7 @@
 
 > 项目已按 IntelliJ IDEA / WebStorm 可直接打开的结构组织，不需要任何框架或后端。
 
-**在线体验（可直接发微信）：** [https://yechangche.github.io/starlight-christmas/](https://yechangche.github.io/starlight-christmas/)
+**在线体验（可直接发微信）：** [https://www.cheischenxi.asia/](https://www.cheischenxi.asia/)
 
 ---
 
@@ -37,6 +37,7 @@
 - **可交互**：轻点/点击画面任意位置，树身会从下往上亮起一圈光波，同时炸开一簇星屑；点树顶星更亮。
 - **专属祝福链接**：填写「收件人 / 署名 / 祝福语」，生成 `?to=…&from=…&msg=…` 链接，可一键复制，打开后标题和文字都会变成专属内容。
 - **微信友好**：响应式、适配刘海安全区、支持 `prefers-reduced-motion`；已配置页面标题、描述、1200×1200 分享封面和一个隐藏的 300×300 缩略图，方便微信抓取链接卡片。
+- **分享面板 + 二维码**：电脑端点「分享」或生成专属链接后，会显示可扫描的二维码；手机端保持一键复制，微信内附带右上角分享提示；非微信手机浏览器支持系统原生分享。
 - **完全静态 & 零运行时依赖**：无框架、无 CDN、无第三方统计、无网络请求；字体也随项目自托管，微信内置浏览器离线环境也能稳定显示。
 - **不收集隐私**：祝福语只被编码进链接，不会上传到任何服务器。
 
@@ -75,9 +76,23 @@ $env:PORT=4180; npm start
 
 ## 生成一条可以发微信的链接
 
-### 方案 A：GitHub Pages（免费、永久，推荐）
+### 方案 A：自有域名 + 服务器（宝塔 Nginx，当前线上）
 
-项目本身已经是一个完整的静态站点。用已登录的 GitHub CLI 可以直接发布：
+当前正式入口已经部署在自己的服务器上：
+
+```
+https://www.cheischenxi.asia/
+```
+
+- 服务器：通过 Cloudflare Tunnel 对外提供 HTTPS
+- Web 服务：宝塔 Nginx，站点根目录 `/www/wwwroot/www.cheischenxi.asia`
+- 部署方式：把 `index.html`、`assets/`、`css/`、`js/` 上传到站点根目录即可；不需要 Node 或数据库
+
+静态站点不依赖服务器端运行环境，Nginx 直接读取文件。后续如果替换 `css/style.css` 或 `js/app.js`，建议在 `index.html` 里给资源地址追加版本号（例如 `css/style.css?v=2`），避免 CDN 缓存旧文件。
+
+### 方案 B：GitHub Pages（源码备份 / 预览，可选）
+
+项目同时保留了 GitHub Pages 作为备用预览入口（需要时也可作为正式备用站）：
 
 ```bash
 git init
@@ -86,43 +101,32 @@ git commit -m "feat: starlight christmas tree"
 gh repo create starlight-christmas --public --source . --push
 ```
 
-然后到 GitHub 仓库的 **Settings → Pages**：
-
-- Source 选择 **Deploy from a branch**
-- Branch 选择 `main`，目录选择 `/ (root)`，点击 **Save**
-
-等候 1–3 分钟，访问：
+在 GitHub 仓库 **Settings → Pages** 选择 `main` 分支、`/ (root)` 目录并保存即可。发布后访问：
 
 ```
 https://<你的 GitHub 用户名>.github.io/starlight-christmas/
 ```
 
-也可以用命令开启 Pages（把 `<你的 GitHub 用户名>` 换成实际用户名）：
+> 当前正式站和 `index.html` 中的 `og:url`、`og:image`、`twitter:image`、`image_src` 与 `canonical` 使用 `https://www.cheischenxi.asia/`。  
+> 如果你以后把站点迁移到别的域名，请同步修改这些绝对地址，分享卡片才会指向正确位置。
 
-```bash
-gh api --method POST repos/<你的 GitHub 用户名>/starlight-christmas/pages \
-  -f "source[branch]=main" -f "source[path]=/"
-```
+### 方案 C：其他静态托管
 
-> 当前仓库已经发布在 `https://yechangche.github.io/starlight-christmas/`，`index.html` 里的 `og:url`、`og:image`、`twitter:image` 与 `canonical` 均使用这个绝对地址。  
-> 如果你 Fork 到自己的账号或换成自定义域名，请同步把这些地址改成你的实际域名，这样不同平台抓取微信/社交分享卡片时更稳。
-
-### 方案 B：其他静态托管
-
-把整个项目目录（除了 `node_modules/`、`.npm-cache/`、`scripts/` 都可以不传）上传到任意静态托管即可，关键是让 `index.html` 位于站点根路径：
+把 `index.html`、`assets/`、`css/`、`js/` 上传到任意静态托管即可，关键是让 `index.html` 位于站点根路径：
 
 - Cloudflare Pages / Vercel / Netlify：连接 Git 仓库，构建命令留空，输出目录填 `/`
 - 腾讯云 COS / 阿里云 OSS：开启静态网站托管，默认首页设为 `index.html`
-- 宝塔面板 / Nginx：把目录设为站点根目录即可
+- 其他 Nginx / Apache：把目录设为站点根目录
 
-> 如果主要面向中国大陆的微信用户，请优先考虑国内可稳定访问的静态托管 + 已备案域名；GitHub Pages 在部分网络下速度较慢。HTTPS 也更利于“复制链接”使用现代剪贴板 API。
+> 如果主要面向中国大陆的微信用户，可以优先使用自有服务器/国内节点 + 已备案域名；HTTPS 也更利于“复制链接”使用现代剪贴板 API。
 
 ### 在微信里怎么发
 
-1. 打开你的链接，点底部的 **分享**（会复制当前链接及专属参数），或先点 **定制祝福** 生成专属链接。
-2. 粘贴到微信聊天框发送；好友点开就是整页星空和圣诞树。
-3. 在微信内也可以点右上角 **···** → **发送给朋友**；页面里的“分享”按钮不能绕过微信直接弹出原生分享面板（那需要认证公众号 + JS-SDK），所以这里采用了“复制 + 提示 + 右上角分享”的通用方案。
-4. 不同版本微信对链接卡片封面的抓取略有差异。页面已准备：`<title>`、`meta description`、`og:image`、`assets/share-cover.png`（1200×1200），以及 300×300 的隐藏缩略图。
+1. 手机微信内：点底部的 **分享**，会一键复制当前链接（带专属参数）；也可以点 **定制祝福** 生成专属链接并自动复制。复制后粘贴到微信聊天框发送。
+2. 微信内也可以点右上角 **···** → **发送给朋友**，页面会提示这个更快的原生分享入口（普通网页不能绕过微信直接弹出转发面板，那需要认证公众号 + JS-SDK）。
+3. 电脑上：点 **分享** 会打开分享面板并自动复制链接，面板里会出现二维码——用手机扫一扫即可打开，再在微信里转发；点 **定制祝福** 生成专属链接后同样会显示二维码。
+4. 非微信的手机浏览器（如 Safari / Chrome）：如果支持 Web Share API，会直接调起系统分享面板；否则自动回退为复制链接。
+5. 不同版本微信对链接卡片封面的抓取略有差异。页面已准备：`<title>`、`meta description`、`og:image`、`assets/share-cover.png`（1200×1200），以及 300×300 的隐藏缩略图。
 
 **自定义链接格式**（由弹窗自动生成，不需要手写）：
 
@@ -170,6 +174,8 @@ npm run fonts        # 重新下载 Cormorant Garamond + 中文子集字体
 - 小屏 360×640、横屏 844×390
 - 标题不溢出、树不超出屏幕、弹窗不超出屏幕、输入框字号 ≥ 16px（避免 iOS 自动放大）
 - 点击树身交互、定制表单、URL 参数回填、复制按钮、返回修改、Esc 关闭、焦点回收、Toast 消失
+- 分享行为：桌面端打开分享面板 + 二维码、手机端一键复制、微信内右上角提示、二维码 SVG 生成与显隐
+- 另外用解码器验证过：普通链接与最长（收件人 12 + 署名 12 + 祝福语 24 字符）链接生成的二维码都能正确识别
 - `prefers-reduced-motion` 下标题仍可见、布局正常
 - 本地服务/资源无 404、无 console/page error
 
@@ -185,7 +191,10 @@ starlight-christmas/
 ├── css/
 │   └── style.css              全部视觉样式与响应式细节
 ├── js/
-│   └── app.js                 星空/圣诞树 Canvas、交互、定制与分享逻辑
+│   ├── app.js                 星空/圣诞树 Canvas、交互、定制与分享逻辑
+│   └── vendor/
+│       ├── qrcode.js          本地托管的二维码生成库
+│       └── qrcode-LICENSE.txt  qrcode-generator 的 MIT 许可
 ├── assets/
 │   ├── fonts/                 自托管字体 + OFL 授权文件
 │   ├── favicon.svg
@@ -212,10 +221,11 @@ starlight-christmas/
 - 使用 Canvas 2D + 预渲染光晕 sprites，避免逐粒子模糊滤镜；DPR 上限 2，并按画布总像素自动封顶。
 - 尊重系统“减少动态效果”设置：关闭入场旋转、流星和大部分动画，仍保留完整画面与交互。
 - 视觉和文案可以随节日主题自由修改；页面里的星光、流星和小星屑都是程序实时生成的，没有使用外部图片或视频素材。
-- 字体授权：
+- 字体与第三方库授权：
   - **Cormorant Garamond** — SIL Open Font License 1.1，见 `assets/fonts/OFL-CormorantGaramond.txt`
   - **Noto Serif SC** — SIL Open Font License 1.1，见 `assets/fonts/OFL-NotoSerifSC.txt`
-- 代码以 MIT License 开源（见 `LICENSE`）；字体遵循各自的 OFL 授权。
+  - **qrcode-generator 2.0.4** — MIT License，见 `js/vendor/qrcode-LICENSE.txt`（仅用于本地生成分享二维码）
+- 代码以 MIT License 开源（见 `LICENSE`）；字体与第三方库遵循各自的授权。
 
 ---
 

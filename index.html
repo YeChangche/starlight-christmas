@@ -9,21 +9,21 @@
   <title>Merry Christmas · 把一整棵星光送给你</title>
   <meta name="description" content="愿所有美好，如约而至。点开这棵繁星闪耀的圣诞树，收下专属于你的星光祝福。">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://yechangche.github.io/starlight-christmas/">
+  <meta property="og:url" content="https://www.cheischenxi.asia/">
   <meta property="og:site_name" content="Starlight Christmas">
   <meta property="og:locale" content="zh_CN">
   <meta property="og:title" content="Merry Christmas · 把一整棵星光送给你">
   <meta property="og:description" content="愿所有美好，如约而至。点开这棵繁星闪耀的圣诞树，收下专属于你的星光祝福。">
-  <meta property="og:image" content="https://yechangche.github.io/starlight-christmas/assets/share-cover.png">
+  <meta property="og:image" content="https://www.cheischenxi.asia/assets/share-cover.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="1200">
   <meta property="og:image:alt" content="Merry Christmas · 繁星闪耀的粒子圣诞树">
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="Merry Christmas · 把一整棵星光送给你">
   <meta name="twitter:description" content="愿所有美好，如约而至。点开这棵繁星闪耀的圣诞树，收下专属于你的星光祝福。">
-  <meta name="twitter:image" content="https://yechangche.github.io/starlight-christmas/assets/share-cover.png">
-  <link rel="canonical" href="https://yechangche.github.io/starlight-christmas/">
-  <link rel="image_src" href="https://yechangche.github.io/starlight-christmas/assets/share-cover.png">
+  <meta name="twitter:image" content="https://www.cheischenxi.asia/assets/share-cover.png">
+  <link rel="canonical" href="https://www.cheischenxi.asia/">
+  <link rel="image_src" href="https://www.cheischenxi.asia/assets/share-cover.png">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="preload" href="assets/fonts/cormorant-garamond-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -118,11 +118,20 @@
           </div>
           <p class="modal__kicker">READY TO SEND</p>
           <h2 class="modal__title" id="successTitle">专属链接已生成</h2>
-          <p class="modal__desc">复制下面的专属链接，去微信粘贴发送给 TA。</p>
+          <p class="modal__desc">复制下面的链接，去微信粘贴发送给 TA。</p>
 
           <div class="link-box">
             <input id="generatedLink" type="text" readonly aria-label="专属祝福链接">
           </div>
+
+          <div class="qr-share" id="qrShare" hidden>
+            <div class="qr-share__code" id="qrCode"></div>
+            <div class="qr-share__copy">
+              <strong>手机扫码 · 发到微信</strong>
+              <span>用手机扫一扫打开，再点右上角 <b>···</b> 发送给朋友。</span>
+            </div>
+          </div>
+
           <button class="btn-primary" id="copyLinkButton" type="button">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M9.2 14.8l5.6-5.6M8.3 10.6l-2 2a3.3 3.3 0 0 0 4.7 4.7l2-2M15.7 13.4l2-2a3.3 3.3 0 0 0-4.7-4.7l-2 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
@@ -142,6 +151,7 @@
     </noscript>
   </main>
 
+  <script src="js/vendor/qrcode.js" defer></script>
   <script src="js/app.js" defer></script>
 </body>
 </html>

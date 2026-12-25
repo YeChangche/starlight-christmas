@@ -35,6 +35,8 @@
     msgInput: document.getElementById('msgInput'),
     msgCount: document.getElementById('msgCount'),
     generatedLink: document.getElementById('generatedLink'),
+    qrShare: document.getElementById('qrShare'),
+    qrCode: document.getElementById('qrCode'),
     copyLinkButton: document.getElementById('copyLinkButton'),
     backButton: document.getElementById('backButton'),
     toast: document.getElementById('toast')
@@ -55,6 +57,16 @@
       ? window.matchMedia('(prefers-reduced-motion: reduce)')
       : null;
   let reduceMotion = !!(reduceMotionQuery && reduceMotionQuery.matches);
+
+  const isWeChat = /MicroMessenger/i.test(navigator.userAgent || '');
+  const finePointerQuery =
+    typeof window.matchMedia === 'function'
+      ? window.matchMedia('(hover: hover) and (pointer: fine)')
+      : null;
+  const coarsePointerQuery =
+    typeof window.matchMedia === 'function'
+      ? window.matchMedia('(pointer: coarse)')
+      : null;
 
   const state = {
     W: Math.max(260, window.innerWidth || 390),
@@ -818,6 +830,64 @@
     }
   }
 
+  function renderQr(text) {
+    if (!dom.qrShare || !dom.qrCode) return;
+
+    const factory = window.qrcode;
+    if (typeof factory !== 'function') {
+      dom.qrShare.hidden = true;
+      return;
+    }
+
+    try {
+      // The URL is ASCII after URLSearchParams encoding, so the default byte
+      // mode is sufficient. Error-correction level L keeps the densest links
+      // (long personalised messages) easy to scan.
+      const qr = factory(0, 'L');
+      qr.addData(text);
+      qr.make();
+
+      const count = qr.getModuleCount();
+      const quiet = 4;
+      const total = count + quiet * 2;
+      const modules = [];
+
+      for (let row = 0; row < count; row += 1) {
+        for (let column = 0; column < count; column += 1) {
+          if (qr.isDark(row, column)) {
+            modules.push(`M${column + quiet} ${row + quiet}h1v1h-1z`);
+          }
+        }
+      }
+
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('viewBox', `0 0 ${total} ${total}`);
+      svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+      svg.setAttribute('shape-rendering', 'crispEdges');
+      svg.setAttribute('role', 'img');
+      svg.setAttribute('aria-label', '专属祝福链接二维码');
+
+      const background = document.createElementNS(ns, 'rect');
+      background.setAttribute('width', String(total));
+      background.setAttribute('height', String(total));
+      background.setAttribute('fill', '#f7edda');
+      svg.appendChild(background);
+
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', modules.join(''));
+      path.setAttribute('fill', '#0b0e0d');
+      svg.appendChild(path);
+
+      dom.qrCode.textContent = '';
+      dom.qrCode.appendChild(svg);
+      dom.qrShare.hidden = false;
+    } catch (error) {
+      dom.qrCode.textContent = '';
+      dom.qrShare.hidden = true;
+    }
+  }
+
   function setModalView(view) {
     const isSuccess = view === 'success';
     dom.formView.hidden = isSuccess;
@@ -825,6 +895,9 @@
     dom.modal.setAttribute('aria-labelledby', isSuccess ? 'successTitle' : 'modalTitle');
     if (isSuccess) {
       dom.generatedLink.value = buildShareUrl();
+      const personalised = !!(state.params.to || state.params.from || state.params.msg);
+      dom.successTitle.textContent = personalised ? '专属链接已生成' : '把这份星光分享出去';
+      renderQr(dom.generatedLink.value);
     }
   }
 
@@ -879,16 +952,57 @@
 
   async function handleShareClick() {
     const url = buildShareUrl();
-    const copied = await copyText(url);
 
-    if (copied) {
-      showToast(
-        state.params.to ? '祝福链接已复制，去微信发送给 TA 吧' : '页面链接已复制，去微信粘贴发送吧'
-      );
+    // Desktop / mouse: open the share panel (link + QR) and copy the link.
+    // Scanning the QR is the shortest route from a computer to WeChat on a phone.
+    if (state.W >= 721 && finePointerQuery && finePointerQuery.matches) {
+      openModal('success');
+      copyText(url).then((copied) => {
+        if (copied) {
+          showToast('链接已复制，也可以让 TA 扫码打开');
+        } else {
+          showToast('请复制链接，或让 TA 扫描二维码', 3200);
+        }
+      });
       return;
     }
 
-    dom.generatedLink.value = url;
+    // Mobile browsers outside WeChat: use the native share sheet when available.
+    // WeChat's own webview has no Web Share API, so it falls through to copying.
+    if (
+      !isWeChat &&
+      coarsePointerQuery &&
+      coarsePointerQuery.matches &&
+      typeof navigator.share === 'function'
+    ) {
+      try {
+        await navigator.share({
+          title: document.title,
+          text: '愿所有美好，如约而至。这棵星光圣诞树送给你。',
+          url
+        });
+        return;
+      } catch (error) {
+        if (error && error.name === 'AbortError') return;
+        // Permission denied / not supported: fall back to copying below.
+      }
+    }
+
+    const copied = await copyText(url);
+
+    if (copied) {
+      if (isWeChat) {
+        showToast('链接已复制 · 也可点右上角 ··· 发送给朋友', 3200);
+      } else {
+        showToast(
+          state.params.to
+            ? '祝福链接已复制，去微信发送给 TA 吧'
+            : '页面链接已复制，去微信粘贴发送吧'
+        );
+      }
+      return;
+    }
+
     openModal('success');
     showToast('请长按链接手动复制', 3200);
   }

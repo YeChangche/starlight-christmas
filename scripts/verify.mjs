@@ -141,7 +141,24 @@ function readMetrics(page) {
         open: document.querySelector('#customizeModal').classList.contains('is-open'),
         formHidden: document.querySelector('#formView').hidden,
         successHidden: document.querySelector('#successView').hidden,
-        labelledBy: document.querySelector('.modal').getAttribute('aria-labelledby')
+        labelledBy: document.querySelector('.modal').getAttribute('aria-labelledby'),
+        qr: (() => {
+          const share = document.querySelector('#qrShare');
+          const code = document.querySelector('#qrCode');
+          const path = code ? code.querySelector('svg path') : null;
+          return {
+            hiddenAttr: share ? share.hidden : null,
+            display: share ? getComputedStyle(share).display : null,
+            hasSvg: !!(code && code.querySelector('svg')),
+            pathLength: path ? (path.getAttribute('d') || '').length : 0,
+            visible: !!(
+              share &&
+              !share.hidden &&
+              getComputedStyle(share).display !== 'none' &&
+              code.querySelector('svg path')
+            )
+          };
+        })()
       },
       text: {
         title: document.title,
@@ -235,6 +252,8 @@ console.log('\n▶ Desktop 1440 × 900');
   assert(afterSubmit.text.title === 'Merry Christmas · 送给小明', 'desktop: document.title not personalised');
   assert(afterSubmit.modal.successHidden === false, 'desktop: success view not visible');
   assert(afterSubmit.modal.labelledBy === 'successTitle', 'desktop: aria-labelledby not updated');
+  assert(afterSubmit.modal.qr.visible, 'desktop: QR code is not visible in the success view');
+  assert(afterSubmit.modal.qr.hasSvg && afterSubmit.modal.qr.pathLength > 100, 'desktop: QR SVG was not generated');
   const focusAfterSubmit = await page.evaluate(() => document.activeElement && document.activeElement.id);
   assert(focusAfterSubmit === 'copyLinkButton', 'desktop: focus did not move to the copy button in the success view');
   const clipboardAfterSubmit = await readClipboard(page);
@@ -275,15 +294,37 @@ console.log('\n▶ Desktop 1440 × 900');
   assert(closedState.hidden, 'desktop: Escape did not close the modal');
   assert(closedState.activeId === 'customizeButton', 'desktop: focus was not restored to the trigger button');
 
-  // Share with a personalised URL should copy that URL.
+  // Desktop Share opens the share panel (link + QR) and copies the URL.
   await page.click('#shareButton');
-  await page.waitForTimeout(300);
-  const shareToast = await page.evaluate(() => document.querySelector('#toast').textContent);
-  assert(shareToast.includes('祝福链接已复制'), 'desktop: share toast text unexpected');
+  await page.waitForSelector('#customizeModal.is-open');
+  await page.waitForSelector('#successView:not([hidden])');
+  await page.waitForTimeout(550);
+  const sharePanel = await readMetrics(page);
+  assert(sharePanel.modal.open, 'desktop: share panel did not open');
+  assert(sharePanel.modal.successHidden === false, 'desktop: share panel success view not visible');
+  assert(sharePanel.modal.qr.visible && sharePanel.modal.qr.pathLength > 100, 'desktop: share panel QR missing');
+  assert(
+    sharePanel.text.generatedLink === afterSubmit.text.generatedLink,
+    'desktop: share panel link is not the current personalised URL'
+  );
+  assert(
+    sharePanel.text.toastVisible && sharePanel.text.toast.includes('已复制'),
+    'desktop: share panel did not show the copied state'
+  );
   const sharedClipboard = await readClipboard(page);
   if (sharedClipboard) {
     assert(sharedClipboard === afterSubmit.text.generatedLink, 'desktop: share copied a different URL');
   }
+  await snap(page, 'preview-desktop-share.png');
+
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(500);
+  const closedShare = await page.evaluate(() => ({
+    hidden: document.querySelector('#customizeModal').hidden,
+    activeId: document.activeElement && document.activeElement.id
+  }));
+  assert(closedShare.hidden, 'desktop: Escape did not close the share panel');
+  assert(closedShare.activeId === 'shareButton', 'desktop: focus was not restored to the share button');
 
   // Reload the personalised URL and confirm it restores the greeting.
   await page.goto(afterSubmit.url, { waitUntil: 'load' });
@@ -362,6 +403,8 @@ console.log('\n▶ Mobile 390 × 844 (WeChat iPhone UA, DPR 2)');
   assert(params.get('to') === '小明' && params.get('from') === '阿杰', 'mobile: query params not written');
   assert(after.text.recipient.includes('小明'), 'mobile: recipient not displayed after submit');
   assert(after.text.message === '圣诞快乐，愿你的每一天都闪闪发光', 'mobile: message not displayed after submit');
+  assert(after.modal.qr.hasSvg && after.modal.qr.pathLength > 100, 'mobile: QR SVG was not generated');
+  assert(!after.modal.qr.visible, 'mobile: QR code should stay hidden on phones');
   const successClipboard = await readClipboard(page);
   if (successClipboard) {
     assert(successClipboard === after.text.generatedLink, 'mobile: clipboard content does not match generated link');
@@ -383,6 +426,25 @@ console.log('\n▶ Mobile 390 × 844 (WeChat iPhone UA, DPR 2)');
   assert(cleanView.modalHidden, 'mobile: modal should be hidden again');
   assert(!cleanView.appClasses.includes('modal-open'), 'mobile: modal-open class was not removed');
   await snap(page, 'preview-mobile-personalised.png');
+
+  // In WeChat, Share stays a one-tap copy and adds the top-right menu hint.
+  await page.click('#shareButton');
+  await page.waitForTimeout(350);
+  const wechatShare = await readMetrics(page);
+  assert(
+    wechatShare.modal.hidden && !wechatShare.modal.open,
+    'mobile: Share should not open a modal inside WeChat'
+  );
+  assert(
+    wechatShare.text.toastVisible &&
+      wechatShare.text.toast.includes('已复制') &&
+      wechatShare.text.toast.includes('右上角'),
+    'mobile: WeChat share toast is missing the top-right hint'
+  );
+  const wechatClipboard = await readClipboard(page);
+  if (wechatClipboard) {
+    assert(wechatClipboard === after.url, 'mobile: share copied a different URL');
+  }
 
   await context.close();
 }

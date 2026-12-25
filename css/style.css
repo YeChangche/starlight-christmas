@@ -926,8 +926,75 @@ button {
   box-shadow: 0 0 0 3px rgba(243, 198, 121, 0.07);
 }
 
-.link-box + .btn-primary {
+.qr-share {
+  display: none;
+  align-items: center;
+  gap: 14px;
   margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.028);
+  text-align: left;
+}
+
+.qr-share__code {
+  flex: none;
+  width: 132px;
+  height: 132px;
+  overflow: hidden;
+  border-radius: 9px;
+  background: #f7edda;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.28),
+    0 0 26px rgba(255, 191, 94, 0.08);
+  line-height: 0;
+}
+
+.qr-share__code svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.qr-share__copy {
+  min-width: 0;
+}
+
+.qr-share__copy strong {
+  display: block;
+  font-family: var(--font-serif-zh);
+  font-size: 0.92rem;
+  font-weight: 500;
+  line-height: 1.5;
+  letter-spacing: 0.06em;
+  color: #f7e4c3;
+}
+
+.qr-share__copy span {
+  display: block;
+  margin-top: 5px;
+  font-family: var(--font-sans);
+  font-size: 0.7rem;
+  line-height: 1.75;
+  letter-spacing: 0.03em;
+  color: rgba(244, 236, 221, 0.5);
+}
+
+.qr-share__copy b {
+  color: rgba(255, 236, 201, 0.62);
+  font-weight: 500;
+}
+
+.link-box + .btn-primary,
+.qr-share + .btn-primary {
+  margin-top: 14px;
+}
+
+@media (min-width: 721px) and (hover: hover) and (pointer: fine) {
+  .qr-share {
+    display: flex;
+  }
 }
 
 /* --------------------------------------------------------------------------
