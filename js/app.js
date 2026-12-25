@@ -50,6 +50,7 @@
   const MUSIC_PREF_KEY = 'starlight-music-enabled';
   const MUSIC_VOLUME = 0.62;
   const MUSIC_FADE_MS = 1400;
+  const TREE_PERSPECTIVE = 5.25;
   const TAU = Math.PI * 2;
 
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -80,7 +81,28 @@
     t0: 0,
     lastFrameSec: 0,
     rotation: 0,
-    pointer: { x: 0.5, y: 0.5, sx: 0.5, sy: 0.5 },
+    pointer: {
+      x: 0.5,
+      y: 0.5,
+      sx: 0.5,
+      sy: 0.5,
+      touching: false,
+      touchTimer: 0
+    },
+    motion: {
+      swayX: 0,
+      swayY: 0,
+      vx: 0,
+      vy: 0,
+      gyroX: 0,
+      gyroY: 0,
+      gyroTargetX: 0,
+      gyroTargetY: 0,
+      gyroActive: false,
+      gyroBaseBeta: null,
+      gyroBaseGamma: null
+    },
+    viewport: { width: 0, height: 0, source: 'window' },
     params: { to: '', from: '', msg: '' },
     pulseStart: -100,
     burst: [],
@@ -134,6 +156,7 @@
 
   let stars = [];
   let particles = [];
+  let nearStars = [];
   let dust = [];
 
   function makeCanvas(size) {
@@ -563,6 +586,41 @@
      Floating dust
      ------------------------------------------------------------------------ */
 
+  // A sparse layer of near-range fireflies.  They orbit the tree at slightly
+  // larger radii, so the scene has a real foreground when the camera sways.
+  function buildNearStars() {
+    const random = mulberry32(0x91f4a7);
+    const count = state.W < 640 ? 20 : state.W < 1100 ? 28 : 38;
+    const next = [];
+
+    for (let i = 0; i < count; i += 1) {
+      const big = random() < 0.2;
+      next.push({
+        t: random(),
+        angle: random() * TAU,
+        rf: 1.04 + random() * 0.34,
+        sprite: pick(
+          ['gold', 'gold', 'champagne', 'white', 'mint', 'ice', 'rose'],
+          random
+        ),
+        r: big ? 5.5 + random() * 9 : 1.0 + random() * 2.0,
+        baseAlpha: big ? 0.034 + random() * 0.052 : 0.24 + random() * 0.32,
+        twAmp: 0.32 + random() * 0.36,
+        twSpeed: 0.4 + random() * 1.1,
+        twPhase: random() * TAU,
+        bobAmp: 1.5 + random() * 5,
+        bobSpeed: 0.28 + random() * 0.55,
+        orbit: (random() < 0.5 ? -1 : 1) * (0.02 + random() * 0.06),
+        driftPhase: random() * TAU,
+        glint: big ? random() < 0.22 : random() < 0.08,
+        glSpeed: 0.6 + random() * 1.2,
+        glPhase: random() * TAU
+      });
+    }
+
+    nearStars = next;
+  }
+
   function buildDust() {
     const random = mulberry32(0xd057);
     const count = state.W < 640 ? 28 : 46;
@@ -591,6 +649,40 @@
   /* ------------------------------------------------------------------------
      Layout + resize
      ------------------------------------------------------------------------ */
+
+  // Mobile browsers can briefly report a visible viewport that differs from
+  // the CSS viewport (address bar, keyboard, or a dynamic toolbar).  Drawing
+  // to window.innerHeight while CSS stretches the canvas to another height
+  // produces the familiar "tall / stretched" tree.  Keep one source of truth:
+  // size .app from the visible viewport, then size the canvas backing store
+  // from .app's actual CSS box.
+  function readViewportBox() {
+    const vv = window.visualViewport;
+    let width = window.innerWidth || 390;
+    let height = window.innerHeight || 844;
+    let source = 'window';
+
+    if (vv && Math.abs((vv.scale || 1) - 1) < 0.02) {
+      if (vv.width > 0 && vv.height > 0) {
+        width = vv.width;
+        height = vv.height;
+        source = 'visualViewport';
+      }
+    }
+
+    return {
+      width: Math.max(1, Math.round(width)),
+      height: Math.max(1, Math.round(height)),
+      source
+    };
+  }
+
+  function syncViewportBox() {
+    const box = readViewportBox();
+    dom.app.style.setProperty('--app-w', `${box.width}px`);
+    dom.app.style.setProperty('--app-h', `${box.height}px`);
+    return box;
+  }
 
   function updateLayout() {
     const W = state.W;
@@ -649,10 +741,12 @@
   }
 
   function measureAndResize() {
-    const W = Math.max(260, Math.round(window.innerWidth || 390));
-    const H = Math.max(260, Math.round(window.innerHeight || 844));
+    const box = syncViewportBox();
+    const W = Math.max(1, Math.round(dom.app.clientWidth || box.width));
+    const H = Math.max(1, Math.round(dom.app.clientHeight || box.height));
     state.W = W;
     state.H = H;
+    state.viewport = { ...box, width: W, height: H };
 
     const rawDpr = Math.min(window.devicePixelRatio || 1, 2);
     const cappedDpr = Math.sqrt(5200000 / (W * H));
@@ -1464,7 +1558,66 @@
       spawnBurst(layout.cx, layout.starY, small ? 26 : 42, true);
     }
 
+    kickSway(x, y);
     dom.app.classList.add('is-touched');
+  }
+
+  function updatePointerPosition(event) {
+    const x = Number(event.clientX);
+    const y = Number(event.clientY);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    state.pointer.x = clamp(x / Math.max(1, state.W), 0, 1);
+    state.pointer.y = clamp(y / Math.max(1, state.H), 0, 1);
+  }
+
+  function recenterPointerLater() {
+    window.clearTimeout(state.pointer.touchTimer);
+    state.pointer.touchTimer = window.setTimeout(() => {
+      if (state.pointer.touching) return;
+      state.pointer.x = 0.5;
+      state.pointer.y = 0.5;
+    }, 900);
+  }
+
+  function resetTiltBaseline() {
+    state.motion.gyroActive = false;
+    state.motion.gyroBaseBeta = null;
+    state.motion.gyroBaseGamma = null;
+    state.motion.gyroTargetX = 0;
+    state.motion.gyroTargetY = 0;
+    state.motion.gyroX = 0;
+    state.motion.gyroY = 0;
+  }
+
+  function handleOrientation(event) {
+    if (reduceMotion) return;
+    const beta = Number(event.beta);
+    const gamma = Number(event.gamma);
+    if (!Number.isFinite(beta) || !Number.isFinite(gamma)) return;
+
+    if (!state.motion.gyroActive) {
+      state.motion.gyroActive = true;
+      state.motion.gyroBaseBeta = beta;
+      state.motion.gyroBaseGamma = gamma;
+    }
+
+    state.motion.gyroTargetX = clamp(
+      (gamma - state.motion.gyroBaseGamma) / 22,
+      -1,
+      1
+    );
+    state.motion.gyroTargetY = clamp(
+      (beta - state.motion.gyroBaseBeta) / 28,
+      -1,
+      1
+    );
+  }
+
+  function bindTilt() {
+    if (typeof window.DeviceOrientationEvent === 'undefined') return;
+    window.addEventListener('deviceorientation', handleOrientation, {
+      passive: true
+    });
   }
 
   function handleStagePointerDown(event) {
@@ -1483,34 +1636,91 @@
 
     const x = Number.isFinite(event.clientX) ? event.clientX : state.W / 2;
     const y = Number.isFinite(event.clientY) ? event.clientY : state.H / 2;
+    const isTouch = event.type === 'touchstart' || event.pointerType === 'touch';
+    updatePointerPosition(event);
+
+    if (isTouch) {
+      window.clearTimeout(state.pointer.touchTimer);
+      state.pointer.touching = true;
+    }
+
     ignite(x, y);
+  }
+
+  function kickSway(x, y) {
+    if (reduceMotion) return;
+    const nx = clamp(
+      (x - layout.cx) / Math.max(1, layout.R * 1.4),
+      -1,
+      1
+    );
+    const ny = clamp(
+      (y - (layout.groundY - layout.coneHeight * 0.5)) /
+        Math.max(1, layout.coneHeight * 0.7),
+      -1,
+      1
+    );
+    state.motion.vx = clamp(state.motion.vx + nx * 2.2, -4.8, 4.8);
+    state.motion.vy = clamp(state.motion.vy + ny * 1.6, -3.8, 3.8);
   }
 
   function bindCanvasPointer() {
     const options = { passive: true };
-    const updatePointer = (event) => {
-      state.pointer.x = clamp(event.clientX / state.W, 0, 1);
-      state.pointer.y = clamp(event.clientY / state.H, 0, 1);
+    const movePointer = (event) => {
+      if (event.pointerType === 'touch' && !state.pointer.touching) return;
+      if (state.modalOpen) return;
+      updatePointerPosition(event);
+    };
+    const releaseTouch = (event) => {
+      if (event.pointerType !== 'touch' || !state.pointer.touching) return;
+      state.pointer.touching = false;
+      recenterPointerLater();
     };
 
     if (window.PointerEvent) {
-      window.addEventListener(
-        'pointermove',
-        (event) => {
-          if (event.pointerType === 'touch') return;
-          updatePointer(event);
-        },
-        options
-      );
+      window.addEventListener('pointermove', movePointer, options);
       window.addEventListener('pointerdown', handleStagePointerDown, options);
+      window.addEventListener('pointerup', releaseTouch, options);
+      window.addEventListener('pointercancel', releaseTouch, options);
     } else {
-      window.addEventListener('mousemove', updatePointer, options);
+      window.addEventListener('mousemove', movePointer, options);
       window.addEventListener('mousedown', handleStagePointerDown, options);
       window.addEventListener(
         'touchstart',
         (event) => {
           const touch = event.touches && event.touches[0];
-          if (touch) handleStagePointerDown(touch);
+          if (!touch) return;
+          window.clearTimeout(state.pointer.touchTimer);
+          state.pointer.touching = true;
+          updatePointerPosition(touch);
+          handleStagePointerDown(touch);
+        },
+        options
+      );
+      window.addEventListener(
+        'touchmove',
+        (event) => {
+          if (!state.pointer.touching) return;
+          const touch = event.touches && event.touches[0];
+          if (touch) updatePointerPosition(touch);
+        },
+        options
+      );
+      window.addEventListener(
+        'touchend',
+        () => {
+          if (!state.pointer.touching) return;
+          state.pointer.touching = false;
+          recenterPointerLater();
+        },
+        options
+      );
+      window.addEventListener(
+        'touchcancel',
+        () => {
+          if (!state.pointer.touching) return;
+          state.pointer.touching = false;
+          recenterPointerLater();
         },
         options
       );
@@ -1521,6 +1731,7 @@
     if (!reduceMotionQuery) return;
     const onChange = (event) => {
       reduceMotion = event.matches;
+      resetTiltBaseline();
       if (reduceMotion) state.shootingStars = [];
     };
     if (typeof reduceMotionQuery.addEventListener === 'function') {
@@ -1538,12 +1749,86 @@
     return performance.now() / 1000 - state.t0;
   }
 
+  function treeCamera(t, introEase) {
+    const R = layout.R;
+    const swayX = reduceMotion ? 0 : state.motion.swayX;
+    const swayY = reduceMotion ? 0 : state.motion.swayY;
+    const pointerRotation = swayX * 0.2;
+    const idleSway = reduceMotion ? 0 : Math.sin(t * 0.23) * 0.03;
+    const rotation =
+      state.rotation + pointerRotation + idleSway + (1 - introEase) * -1.15;
+    const pitch = swayY * 0.1;
+
+    return {
+      R,
+      rotation,
+      grow: 1 + (1 - introEase) * 0.35,
+      cosPitch: Math.cos(pitch),
+      sinPitch: Math.sin(pitch),
+      shiftX: swayX * R * 0.05,
+      shiftY: swayY * R * 0.04
+    };
+  }
+
+  function updateSway(t, dt) {
+    if (reduceMotion) {
+      state.motion.swayX = 0;
+      state.motion.swayY = 0;
+      state.motion.vx = 0;
+      state.motion.vy = 0;
+      return;
+    }
+
+    const gyroFollow = 1 - Math.exp(-dt * 5.5);
+    state.motion.gyroX +=
+      (state.motion.gyroTargetX - state.motion.gyroX) * gyroFollow;
+    state.motion.gyroY +=
+      (state.motion.gyroTargetY - state.motion.gyroY) * gyroFollow;
+
+    const pointerX = (state.pointer.x - 0.5) * 2;
+    const pointerY = (state.pointer.y - 0.5) * 2;
+    const idleX =
+      Math.sin(t * 0.31) * 0.1 + Math.sin(t * 0.17 + 1.7) * 0.045;
+    const idleY = Math.sin(t * 0.27 + 0.8) * 0.055;
+    const gyroX = state.motion.gyroActive ? state.motion.gyroX : 0;
+    const gyroY = state.motion.gyroActive ? state.motion.gyroY : 0;
+
+    const targetX = clamp(pointerX * 0.9 + gyroX + idleX, -1.25, 1.25);
+    const targetY = clamp(pointerY * 0.82 + gyroY + idleY, -1.25, 1.25);
+
+    // A light spring gives the sky its follow-through instead of a robotic
+    // linear interpolation.  Small substeps keep it stable at 30fps.
+    const stiffness = 28;
+    const damping = 9;
+    let remaining = dt;
+    while (remaining > 0) {
+      const step = Math.min(remaining, 0.016);
+      state.motion.vx +=
+        ((targetX - state.motion.swayX) * stiffness - state.motion.vx * damping) *
+        step;
+      state.motion.swayX += state.motion.vx * step;
+      state.motion.vy +=
+        ((targetY - state.motion.swayY) * stiffness - state.motion.vy * damping) *
+        step;
+      state.motion.swayY += state.motion.vy * step;
+      remaining -= step;
+    }
+
+    state.motion.swayX = clamp(state.motion.swayX, -1.4, 1.4);
+    state.motion.swayY = clamp(state.motion.swayY, -1.4, 1.4);
+  }
+
   function drawAura(t, bgIntro) {
     if (!auras.green) return;
     const R = layout.R;
     const flicker = 0.86 + 0.14 * Math.sin(t * 0.43);
+    const swayX = reduceMotion ? 0 : state.motion.swayX;
+    const swayY = reduceMotion ? 0 : state.motion.swayY;
     ctx.save();
-    ctx.translate(layout.cx, layout.coneTopY + layout.coneHeight * 0.52);
+    ctx.translate(
+      layout.cx + swayX * R * 0.04,
+      layout.coneTopY + layout.coneHeight * 0.52 + swayY * R * 0.03
+    );
     ctx.scale(1.02, 1.18);
     ctx.globalAlpha = 0.12 * bgIntro * flicker;
     ctx.drawImage(auras.green, -R * 2.7, -R * 2.7, R * 5.4, R * 5.4);
@@ -1552,18 +1837,36 @@
 
   function drawStars(t, bgIntro) {
     if (!stars.length) return;
-    const starScale = clamp(Math.min(state.W, state.H) / 720, 0.78, 1.14);
-    const pointerX = (state.pointer.sx - 0.5) * 2;
-    const pointerY = (state.pointer.sy - 0.5) * 2;
+    const W = state.W;
+    const H = state.H;
+    const starScale = clamp(Math.min(W, H) / 720, 0.78, 1.14);
+    const swayX = reduceMotion ? 0 : state.motion.swayX;
+    const swayY = reduceMotion ? 0 : state.motion.swayY;
+
+    // The whole galaxy leans with the camera, while every star gets its own
+    // depth-scaled slide.  This is the layer that makes the sky feel suspended
+    // behind the tree rather than painted onto it.
+    ctx.save();
+    ctx.translate(W / 2, H / 2);
+    ctx.rotate(swayX * 0.009 + swayY * 0.002);
+    ctx.translate(-W / 2, -H / 2);
 
     for (const star of stars) {
       const tw = 0.62 + 0.38 * Math.sin(t * star.twSpeed + star.twPhase);
-      const alpha = star.baseAlpha * tw * bgIntro;
+      const alpha =
+        star.baseAlpha * tw * bgIntro * (0.86 + 0.18 * star.depth);
       if (alpha <= 0.008) continue;
 
-      const x = star.x * state.W + pointerX * star.depth * 10;
-      const y = star.y * state.H + pointerY * star.depth * 7;
-      const r = star.r * starScale * (0.86 + 0.14 * tw);
+      const driftX =
+        Math.sin(t * 0.19 + star.twPhase) * (2.5 * star.depth);
+      const driftY =
+        Math.sin(t * 0.15 + star.glPhase) * (1.8 * star.depth);
+      const x =
+        star.x * W + swayX * (14 + 18 * star.depth) + driftX;
+      const y =
+        star.y * H + swayY * (9 + 13 * star.depth) + driftY;
+      const r =
+        star.r * starScale * (0.84 + 0.28 * star.depth) * (0.86 + 0.14 * tw);
 
       ctx.globalAlpha = clamp(alpha, 0, 1);
       ctx.drawImage(glows[star.sprite], x - r, y - r, r * 2, r * 2);
@@ -1577,6 +1880,8 @@
         }
       }
     }
+
+    ctx.restore();
   }
 
   function drawShootingStars(dt) {
@@ -1632,9 +1937,14 @@
     if (!auras.green || !auras.gold) return;
     const R = layout.R;
     const breathe = 0.88 + 0.12 * Math.sin(t * 0.7);
+    const swayX = reduceMotion ? 0 : state.motion.swayX;
+    const swayY = reduceMotion ? 0 : state.motion.swayY;
 
     ctx.save();
-    ctx.translate(layout.cx, layout.groundY - R * 0.1);
+    ctx.translate(
+      layout.cx + swayX * R * 0.05,
+      layout.groundY - R * 0.1 + swayY * R * 0.04
+    );
     ctx.scale(1, 0.25);
 
     ctx.globalAlpha = 0.26 * bgIntro * breathe;
@@ -1648,12 +1958,8 @@
   function drawTree(t, introEase, introAlpha) {
     if (!particles.length) return;
 
-    const R = layout.R;
+    const { R, rotation, grow, cosPitch, sinPitch, shiftX, shiftY } = treeCamera(t, introEase);
     const sizeScale = clamp(R / 190, 0.8, 1.25);
-    const pointerRotation = (state.pointer.sx - 0.5) * 0.32;
-    const sway = reduceMotion ? 0 : Math.sin(t * 0.23) * 0.035;
-    const rotation = state.rotation + pointerRotation + sway + (1 - introEase) * -1.15;
-    const grow = 1 + (1 - introEase) * 0.35;
     const groundY = layout.groundY;
 
     const sincePulse = t - state.pulseStart;
@@ -1682,12 +1988,19 @@
 
       const x3 = radius * cosA;
       const z3 = radius * sinA;
-      const persp = 1 / (1 + z3 / (R * 6.3));
-      const sx = layout.cx + x3 * persp;
-      const sy = groundY - height * persp - z3 * 0.1;
 
-      const closeness = clamp(-z3 / R, -1.2, 1.2);
-      const depth = 0.72 + 0.28 * (0.5 + 0.5 * closeness);
+      // Bare-eye 3D: the tree is a real 3D cloud.  A tiny camera pitch (from
+      // the vertical sway) rows the whole cone in depth, while the yaw comes
+      // from the existing rotation.  Near particles grow and glow more than
+      // far ones, which makes the foreground layer readable without glasses.
+      const yTilt = height * cosPitch - z3 * sinPitch;
+      const zTilt = height * sinPitch + z3 * cosPitch;
+      const persp = 1 / (1 + zTilt / (R * TREE_PERSPECTIVE));
+      const sx = layout.cx + x3 * persp + shiftX * persp;
+      const sy = groundY - yTilt * persp - zTilt * 0.08 + shiftY * persp;
+
+      const closeness = clamp(-zTilt / R, -1.2, 1.2);
+      const depth = 0.66 + 0.34 * (0.5 + 0.5 * closeness);
       const tw =
         1 - particle.twAmp + particle.twAmp * (0.5 + 0.5 * Math.sin(t * particle.twSpeed + particle.twPhase));
 
@@ -1708,7 +2021,7 @@
         particle.r *
         sizeScale *
         (0.86 + 0.2 * tw) *
-        (0.92 + 0.08 * persp) *
+        (0.82 + 0.18 * persp) *
         (1 + 0.25 * band + 0.2 * pulseFlash);
 
       ctx.globalAlpha = alpha;
@@ -1718,13 +2031,72 @@
         const raw = 0.5 + 0.5 * Math.sin(t * particle.glSpeed + particle.glPhase);
         const glint = Math.pow(raw, 10);
         if (glint > 0.06) {
-          const gr = pr * 3.0 * (0.8 + 0.35 * glint + 0.3 * band);
+          const nearGlow = 0.85 + 0.25 * Math.max(0, closeness);
+          const gr = pr * 3.0 * nearGlow * (0.8 + 0.35 * glint + 0.3 * band);
           const ga = Math.min(
             1,
             glint * 0.95 * depth * introAlpha * (1 + 0.3 * pulseFlash + 0.5 * band)
           );
           ctx.globalAlpha = ga;
           ctx.drawImage(glints[particle.sprite], sx - gr, sy - gr, gr * 2, gr * 2);
+        }
+      }
+    }
+  }
+
+  function drawNearStars(t, introEase, introAlpha) {
+    if (!nearStars.length) return;
+
+    const { R, rotation, grow, cosPitch, sinPitch, shiftX, shiftY } = treeCamera(t, introEase);
+    const groundY = layout.groundY;
+    const sizeScale = clamp(R / 190, 0.8, 1.25);
+
+    // Larger, softer bokeh-style motes orbit just outside the tree.  Because
+    // they are nearer the camera than the tree, they move faster when the
+    // scene tilts and give the hologram-like foreground its pop.
+    for (const star of nearStars) {
+      const angle =
+        star.angle +
+        rotation +
+        Math.sin(t * 0.16 + star.driftPhase) * star.orbit;
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+      const bob = Math.sin(t * star.bobSpeed + star.twPhase) * star.bobAmp;
+      const radius = R * (1 - star.t) * star.rf * grow;
+      const height = layout.trunkH + star.t * layout.coneHeight + bob;
+
+      const x3 = radius * cosA;
+      const z3 = radius * sinA;
+      const yTilt = height * cosPitch - z3 * sinPitch;
+      const zTilt = height * sinPitch + z3 * cosPitch;
+      const persp = 1 / (1 + zTilt / (R * TREE_PERSPECTIVE));
+      const sx = layout.cx + x3 * persp + shiftX * persp;
+      const sy = groundY - yTilt * persp - zTilt * 0.08 + shiftY * persp;
+
+      const closeness = clamp(-zTilt / R, -1.2, 1.2);
+      const depth = 0.58 + 0.42 * (0.5 + 0.5 * closeness);
+      const tw = 0.55 + 0.45 * Math.sin(t * star.twSpeed + star.twPhase);
+      const alpha = star.baseAlpha * depth * (0.65 + 0.35 * tw) * introAlpha;
+      if (alpha <= 0.002) continue;
+
+      const r =
+        star.r *
+        sizeScale *
+        (0.85 + 0.2 * (0.5 + 0.5 * closeness)) *
+        (0.88 + 0.12 * tw);
+
+      ctx.globalAlpha = clamp(alpha, 0, 1);
+      ctx.drawImage(glows[star.sprite], sx - r, sy - r, r * 2, r * 2);
+
+      if (star.glint) {
+        const glint = Math.pow(
+          0.5 + 0.5 * Math.sin(t * star.glSpeed + star.glPhase),
+          10
+        );
+        if (glint > 0.06) {
+          const gr = r * 3.2;
+          ctx.globalAlpha = clamp(glint * 0.6 * depth * introAlpha, 0, 1);
+          ctx.drawImage(glints[star.sprite], sx - gr, sy - gr, gr * 2, gr * 2);
         }
       }
     }
@@ -1747,8 +2119,21 @@
     const breathe = 1 + (reduceMotion ? 0 : 0.045 * Math.sin(t * 1.35)) + 0.065 * starFlash;
     const r = layout.starR * (0.62 + 0.38 * starEase) * breathe;
 
+    // Keep the topper locked to the projected tree apex when the camera
+    // pitches; otherwise it would float away from the cone during a sway.
+    const topperHeight = layout.groundY - layout.starY;
+    const camera = treeCamera(t, introEase);
+    const zTilt = topperHeight * camera.sinPitch;
+    const topperPersp = 1 / (1 + zTilt / (layout.R * TREE_PERSPECTIVE));
+    const topperX = layout.cx + camera.shiftX * topperPersp;
+    const topperY =
+      layout.groundY -
+      topperHeight * camera.cosPitch * topperPersp -
+      zTilt * 0.08 +
+      camera.shiftY * topperPersp;
+
     ctx.save();
-    ctx.translate(layout.cx, layout.starY);
+    ctx.translate(topperX, topperY);
 
     if (auras.gold) {
       const haloRadius = r * 6.2;
@@ -1828,8 +2213,8 @@
   function drawDust(t) {
     if (!dust.length) return;
     const scale = clamp(Math.min(state.W, state.H) / 760, 0.7, 1.25);
-    const pointerX = (state.pointer.sx - 0.5) * 2;
-    const pointerY = (state.pointer.sy - 0.5) * 2;
+    const swayX = reduceMotion ? 0 : state.motion.swayX;
+    const swayY = reduceMotion ? 0 : state.motion.swayY;
 
     for (const mote of dust) {
       let y = (mote.y - t * mote.speed) % 1;
@@ -1839,8 +2224,8 @@
       if (alpha <= 0.004) continue;
 
       const r = mote.r * scale * (0.9 + 0.1 * Math.sin(t * mote.twSpeed + mote.phase));
-      const sx = x * state.W + pointerX * mote.depth * 24;
-      const sy = y * state.H + pointerY * mote.depth * 14;
+      const sx = x * state.W + swayX * (14 + 30 * mote.depth);
+      const sy = y * state.H + swayY * (8 + 20 * mote.depth);
 
       ctx.globalAlpha = clamp(alpha, 0, 1);
       ctx.drawImage(glows[mote.sprite], sx - r, sy - r, r * 2, r * 2);
@@ -1866,6 +2251,7 @@
     drawShootingStars(dt);
     drawFloorGlow(t, bgIntro);
     drawTree(t, introEase, introAlpha);
+    drawNearStars(t, introEase, introAlpha);
     drawTopper(t, introEase);
     drawBursts(t);
     drawDust(t);
@@ -1886,6 +2272,7 @@
     const smoothing = 1 - Math.exp(-dt * 2.4);
     state.pointer.sx += (state.pointer.x - state.pointer.sx) * smoothing;
     state.pointer.sy += (state.pointer.y - state.pointer.sy) * smoothing;
+    updateSway(t, dt);
 
     maybeShoot(t);
     updateBursts(dt);
@@ -1920,7 +2307,37 @@
         return {
           stars: stars.length,
           tree: particles.length,
+          nearStars: nearStars.length,
           dust: dust.length
+        };
+      },
+      get viewport() {
+        return {
+          width: state.W,
+          height: state.H,
+          source: state.viewport ? state.viewport.source : 'window',
+          appWidth: dom.app ? dom.app.clientWidth : 0,
+          appHeight: dom.app ? dom.app.clientHeight : 0,
+          canvasCssWidth: canvas ? canvas.clientWidth : 0,
+          canvasCssHeight: canvas ? canvas.clientHeight : 0,
+          canvasPixelWidth: canvas ? canvas.width : 0,
+          canvasPixelHeight: canvas ? canvas.height : 0,
+          dpr: state.DPR,
+          visualWidth: window.visualViewport ? window.visualViewport.width : null,
+          visualHeight: window.visualViewport ? window.visualViewport.height : null,
+          visualScale: window.visualViewport ? window.visualViewport.scale : null
+        };
+      },
+      get motion() {
+        return {
+          swayX: state.motion.swayX,
+          swayY: state.motion.swayY,
+          gyroActive: state.motion.gyroActive,
+          gyroX: state.motion.gyroX,
+          gyroY: state.motion.gyroY,
+          pointerX: state.pointer.x,
+          pointerY: state.pointer.y,
+          touching: state.pointer.touching
         };
       }
     };
@@ -1936,9 +2353,16 @@
 
     window.addEventListener('resize', scheduleMeasure, { passive: true });
     window.addEventListener('orientationchange', () => {
+      resetTiltBaseline();
       window.setTimeout(scheduleMeasure, 150);
     });
     window.addEventListener('load', scheduleMeasure);
+
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', scheduleMeasure, {
+        passive: true
+      });
+    }
 
     if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') {
       document.fonts.ready.then(scheduleMeasure).catch(() => {});
@@ -1946,6 +2370,7 @@
 
     if (typeof ResizeObserver === 'function') {
       const observer = new ResizeObserver(scheduleMeasure);
+      observer.observe(dom.app);
       observer.observe(dom.greeting);
       observer.observe(dom.dock);
       observer.observe(dom.hint);
@@ -1955,9 +2380,11 @@
       buildSprites();
       buildStars();
       buildTree();
+      buildNearStars();
       buildDust();
       bindMotionPreference();
       bindCanvasPointer();
+      bindTilt();
 
       state.t0 = performance.now() / 1000 - (reduceMotion ? 10 : 0);
       exposeDebugState();

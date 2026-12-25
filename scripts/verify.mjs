@@ -52,7 +52,14 @@ const metricReports = [];
 const browser = await chromium.launch({
   executablePath: chromePath,
   headless: true,
-  args: ['--hide-scrollbars', '--force-color-profile=srgb']
+  // Mute the headless audio output, and force the autoplay-blocked path so
+  // the "start on the first user gesture" behaviour is always exercised.
+  args: [
+    '--hide-scrollbars',
+    '--force-color-profile=srgb',
+    '--mute-audio',
+    '--autoplay-policy=user-gesture-required'
+  ]
 });
 
 function attachDiagnostics(page, label) {
@@ -157,6 +164,8 @@ function readMetrics(page) {
       })(),
       tree: window.__starlight ? window.__starlight.layout : null,
       counts: window.__starlight ? window.__starlight.counts : null,
+      viewportInfo: window.__starlight ? window.__starlight.viewport : null,
+      motion: window.__starlight ? window.__starlight.motion : null,
       scroll: {
         docWidth: document.documentElement.scrollWidth,
         bodyWidth: document.body.scrollWidth,
@@ -201,9 +210,45 @@ function readMetrics(page) {
   });
 }
 
+function canvasConsistency(metrics) {
+  const vp = metrics.viewportInfo;
+  if (!vp || !vp.canvasCssWidth || !vp.canvasCssHeight || !vp.canvasPixelWidth || !vp.canvasPixelHeight) {
+    return {
+      canvasMatchesApp: false,
+      canvasAspectMatches: false,
+      appMatchesVisibleViewport: false
+    };
+  }
+
+  const dpr = vp.dpr || 1;
+  const backingWidthCss = vp.canvasPixelWidth / dpr;
+  const backingHeightCss = vp.canvasPixelHeight / dpr;
+  const cssRatio = vp.canvasCssWidth / vp.canvasCssHeight;
+  const pixelRatio = vp.canvasPixelWidth / vp.canvasPixelHeight;
+  const visualActive =
+    vp.visualWidth > 0 &&
+    vp.visualHeight > 0 &&
+    Math.abs((vp.visualScale === null || vp.visualScale === undefined ? 1 : vp.visualScale) - 1) < 0.02;
+
+  return {
+    canvasMatchesApp:
+      Math.abs(vp.canvasCssWidth - vp.appWidth) <= 1.5 &&
+      Math.abs(vp.canvasCssHeight - vp.appHeight) <= 1.5 &&
+      Math.abs(backingWidthCss - vp.canvasCssWidth) <= 1.5 &&
+      Math.abs(backingHeightCss - vp.canvasCssHeight) <= 1.5,
+    canvasAspectMatches: Math.abs(cssRatio - pixelRatio) < 0.005,
+    appMatchesVisibleViewport:
+      !visualActive ||
+      (Math.abs(vp.appWidth - Math.round(vp.visualWidth)) <= 1.5 &&
+        Math.abs(vp.appHeight - Math.round(vp.visualHeight)) <= 1.5)
+  };
+}
+
 function validate(label, metrics) {
   const { tree, viewport, title, greeting, dock, scroll, hint, musicCredit, musicToggle } = metrics;
+  const canvasChecks = canvasConsistency(metrics);
   const checks = {
+    ...canvasChecks,
     noHorizontalOverflow:
       scroll.docWidth <= viewport.width + 1 && scroll.bodyWidth <= viewport.width + 1,
     titleFits: title.scrollWidth <= title.clientWidth + 1,
@@ -419,6 +464,27 @@ console.log('\n▶ Desktop 1440 × 900');
   assert(restored.text.recipient.includes('小明'), 'desktop: recipient not restored after reload');
   assert(restored.text.message === '圣诞快乐，愿你的每一天都闪闪发光', 'desktop: message not restored after reload');
   assert(restored.text.signature.includes('阿杰'), 'desktop: signature not restored after reload');
+
+  // The camera follows the pointer: the star field and tree both read the
+  // same spring value.  Check that the update actually happens and settles.
+  await page.mouse.move(150, 450, { steps: 8 });
+  await page.waitForTimeout(1100);
+  const leftMotion = await readMetrics(page);
+  assert(
+    leftMotion.motion && leftMotion.motion.swayX < -0.35,
+    `desktop: pointer-left sway did not activate (${JSON.stringify(leftMotion.motion)})`
+  );
+  await page.mouse.move(1290, 450, { steps: 8 });
+  await page.waitForTimeout(1100);
+  const rightMotion = await readMetrics(page);
+  assert(
+    rightMotion.motion && rightMotion.motion.swayX > 0.35,
+    `desktop: pointer-right sway did not activate (${JSON.stringify(rightMotion.motion)})`
+  );
+  assert(
+    rightMotion.counts && rightMotion.counts.nearStars > 0,
+    'desktop: the near camera layer is missing'
+  );
 
   await context.close();
 }
@@ -666,7 +732,119 @@ console.log('\n▶ Narrow phone 320 × 568 + persisted music preference');
 }
 
 // ---------------------------------------------------------------------------
-// 7. Reduced motion
+// 7. Mobile viewport stability + 3D sway
+// ---------------------------------------------------------------------------
+console.log('\n▶ Mobile viewport stability + 3D sway');
+{
+  const { context, page } = await openPage(
+    {
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 2,
+      isMobile: true,
+      hasTouch: true,
+      userAgent: WECHAT_IOS_UA,
+      locale: 'zh-CN'
+    },
+    'viewport-sway'
+  );
+  const initial = await readMetrics(page);
+  validate('mobile-viewport-initial', initial);
+  assert(
+    initial.viewportInfo && initial.viewportInfo.source === 'visualViewport',
+    'viewport: visualViewport is not the sizing source'
+  );
+
+  // Address bars and keyboards change the visible height. The app and the
+  // canvas backing store must both follow it, with no vertical stretch.
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.waitForTimeout(500);
+  const shorter = await readMetrics(page);
+  validate('mobile-viewport-700', shorter);
+  assert(
+    Math.abs(shorter.viewport.height - 700) <= 1 && Math.abs(shorter.viewport.width - 390) <= 1,
+    'viewport: resize did not update the layout size'
+  );
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(450);
+
+  // Simulate the old failure mode: a CSS box whose height differs from the
+  // window while the app is still using the same rendering pipeline.
+  await page.evaluate(() => {
+    const style = document.createElement('style');
+    style.id = 'qa-stretch';
+    style.textContent = '#app { height: 78vh !important; }';
+    document.head.appendChild(style);
+  });
+  await page.waitForTimeout(450);
+  const stretched = await readMetrics(page);
+  const stretchedChecks = canvasConsistency(stretched);
+  assert(
+    stretchedChecks.canvasMatchesApp && stretchedChecks.canvasAspectMatches,
+    'viewport: canvas does not match the app box after a box-height change'
+  );
+  assert(
+    Math.abs(stretched.viewportInfo.appHeight - Math.round(844 * 0.78)) <= 2,
+    'viewport: forced box height was not observed'
+  );
+
+  await page.evaluate(() => {
+    const style = document.getElementById('qa-stretch');
+    if (style) style.remove();
+  });
+  await page.waitForTimeout(450);
+  const restored = await readMetrics(page);
+  const restoredChecks = canvasConsistency(restored);
+  assert(
+    restoredChecks.appMatchesVisibleViewport && restoredChecks.canvasMatchesApp,
+    'viewport: app did not return to the visible viewport after restoring CSS'
+  );
+
+  // Optional tilt parallax: synthetic DeviceOrientation events should move
+  // the camera in the same way real tilt would.
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('orientationchange'));
+    const fire = (beta, gamma) => {
+      const event = new Event('deviceorientation');
+      Object.defineProperties(event, {
+        beta: { value: beta },
+        gamma: { value: gamma },
+        alpha: { value: 0 }
+      });
+      window.dispatchEvent(event);
+    };
+    fire(45, 0);
+    fire(75, 42);
+  });
+  await page.waitForTimeout(1200);
+  const tilted = await readMetrics(page);
+  assert(tilted.motion && tilted.motion.gyroActive, 'viewport: tilt parallax is not listening');
+  assert(
+    tilted.motion && tilted.motion.swayX > 0.35 && tilted.motion.swayY > 0.25,
+    `viewport: tilt did not move the sway (${JSON.stringify(tilted.motion)})`
+  );
+
+  // A touch updates the parallax target immediately, then recenters once the
+  // user lets go rather than leaving the tree permanently crooked.
+  await page.touchscreen.tap(300, 600);
+  await page.waitForTimeout(350);
+  const tapped = await readMetrics(page);
+  assert(
+    tapped.motion && tapped.motion.pointerX > 0.5,
+    'viewport: touch did not update the parallax target'
+  );
+  await page.waitForTimeout(1100);
+  const recentered = await readMetrics(page);
+  assert(
+    recentered.motion && Math.abs(recentered.motion.pointerX - 0.5) < 0.1,
+    'viewport: touch parallax did not recenter after release'
+  );
+
+  await context.close();
+}
+
+// ---------------------------------------------------------------------------
+// 8. Reduced motion
 // ---------------------------------------------------------------------------
 console.log('\n▶ Reduced motion');
 {
@@ -688,11 +866,18 @@ console.log('\n▶ Reduced motion');
     return getComputedStyle(element).opacity === '0';
   });
   assert(!titleHidden, 'reduced-motion: title stayed invisible');
+  await page.mouse.move(80, 260, { steps: 6 });
+  await page.waitForTimeout(700);
+  const calm = await readMetrics(page);
+  assert(
+    calm.motion && Math.abs(calm.motion.swayX) < 0.01 && Math.abs(calm.motion.swayY) < 0.01,
+    `reduced-motion: camera sway should stay calm (${JSON.stringify(calm.motion)})`
+  );
   await context.close();
 }
 
 // ---------------------------------------------------------------------------
-// 8. Asset checks
+// 9. Asset checks
 // ---------------------------------------------------------------------------
 for (const asset of [
   'assets/fonts/cormorant-garamond-latin-500-normal.woff2',

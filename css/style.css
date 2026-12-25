@@ -21,7 +21,7 @@
 
 @font-face {
   font-family: "Noto Serif SC";
-  src: url("../assets/fonts/noto-serif-sc-500-subset.woff2?v=20261225-2") format("woff2");
+  src: url("../assets/fonts/noto-serif-sc-500-subset.woff2?v=20261226-1") format("woff2");
   font-weight: 500;
   font-style: normal;
   font-display: swap;
@@ -65,6 +65,7 @@ body {
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  overscroll-behavior: none;
 }
 
 body {
@@ -101,7 +102,11 @@ button {
 
 .app {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  width: var(--app-w, 100vw);
+  height: var(--app-h, 100vh);
+  height: var(--app-h, 100dvh);
   isolation: isolate;
   overflow: hidden;
   background: #000;
@@ -670,7 +675,7 @@ button {
    -------------------------------------------------------------------------- */
 
 .modal-backdrop {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 30;
   display: flex;
@@ -699,7 +704,7 @@ button {
   width: 100%;
   max-width: 430px;
   max-height: calc(100vh - 28px);
-  max-height: calc(100dvh - 28px);
+  max-height: calc(var(--app-h, 100dvh) - 28px);
   margin: 0 auto;
   padding: 32px 26px 24px;
   overflow-y: auto;
